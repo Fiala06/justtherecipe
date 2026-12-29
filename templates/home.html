@@ -9,6 +9,7 @@
 <button>Get the recipe</button>
 </div>
 </form>
+{% if saving_off.is_none() %}<p class="quiet">No link? <a href="/new">Type in a recipe</a></p>{% endif %}
 {% if let Some(problem) = problem %}
 <div class="problem" id="problem" role="alert">
 <p>{{ problem }}</p>
@@ -23,13 +24,22 @@
 <section class="cookbook">
 <h2>Your cookbook</h2>
 <form action="/" method="get" role="search">
-<label for="q">Search {{ saved_count }} saved recipe{% if saved_count != 1 %}s{% endif %} by name or ingredient</label>
+<label for="q">Search {% if collection.is_empty() %}{{ saved_count }} saved recipe{% if saved_count != 1 %}s{% endif %}{% else %}{{ collection }}{% endif %} by name or ingredient</label>
 <div class="row">
+{% if !collection.is_empty() %}<input type="hidden" name="c" value="{{ collection }}">{% endif %}
 <input id="q" name="q" type="search" value="{{ search }}">
 <button class="plain">Search</button>
 </div>
 </form>
-{% if cards.is_empty() %}
+<p class="chips">
+{% if !collections.is_empty() %}<a href="/"{% if collection.is_empty() %} aria-current="true"{% endif %}>All</a>{% endif %}
+{% for (name, count) in collections %}<a href="/?c={{ name|urlencode }}"{% if name.to_lowercase() == collection.to_lowercase() %} aria-current="true"{% endif %}>{{ name }} <small>{{ count }}</small></a>
+{% endfor %}
+{% if collection.is_empty() %}<a class="add" href="/collection">New collection</a>{% else %}<a class="add" href="/collection?name={{ collection|urlencode }}">Edit {{ collection }}</a>{% endif %}
+</p>
+{% if cards.is_empty() && search.is_empty() %}
+<p>This collection is empty. <a href="/">Show all recipes</a></p>
+{% else if cards.is_empty() %}
 <p>Nothing matches “{{ search }}”. <a href="/">Show all recipes</a></p>
 {% else %}
 <ul class="cards">

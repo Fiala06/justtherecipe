@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% if old.is_empty() %}New collection{% else %}Edit {{ old }}{% endif %}{% endblock %}
+{% block body %}
+<main class="recipe narrow">
+<h1>{% if old.is_empty() %}New collection{% else %}Edit collection{% endif %}</h1>
+{% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
+<form class="edit" action="/collection" method="post">
+<input type="hidden" name="old" value="{{ old }}">
+<label for="name">Name</label>
+<input id="name" name="name" type="text" required placeholder="Weeknight" value="{{ name }}">
+<fieldset class="pick">
+<legend>Recipes</legend>
+{% for recipe in recipes %}<label><input type="checkbox" name="id" value="{{ recipe.id }}"{% if recipe.is_in %} checked{% endif %}><span>{{ recipe.title }}</span></label>
+{% endfor %}
+</fieldset>
+{% if !old.is_empty() %}<p class="quiet hint">Untick every recipe to remove the collection. The recipes stay in your cookbook.</p>{% endif %}
+<p class="actions"><button>Save collection</button> <a href="/">Cancel</a></p>
+</form>
+</main>
+{% endblock %}
