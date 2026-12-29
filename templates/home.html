@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="home">
+<h1>What are we cooking?</h1>
+<form action="/" method="get">
+<label for="url">Link to a recipe page</label>
+<div class="row">
+<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus placeholder="https://" value="{{ pasted }}"{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
+<button>Get the recipe</button>
+</div>
+</form>
+{% if let Some(problem) = problem %}
+<div class="problem" id="problem" role="alert">
+<p>{{ problem }}</p>
+{% if let Some(source) = source %}<p><a href="{{ source }}" rel="noreferrer">Open the original page</a></p>{% endif %}
+</div>
+{% endif %}
+</main>
+{% endblock %}

@@ -1,3 +1,54 @@
 # justtherecipe
 
-A small self-hosted web app: paste a link to a recipe page and see only the recipe.
+A small self-hosted web app: paste a link to a recipe page and see only the recipe. It is written in Rust and runs as one small container. It stores nothing.
+
+## Run it on Unraid
+
+Merging to `main` builds the container image and publishes it as `ghcr.io/fiala06/justtherecipe:latest`.
+
+1. Wait for the **Build** run on the repository's Actions tab to finish.
+2. In Unraid, open **Docker** and choose **Add Container**.
+3. Set **Name** to `justtherecipe` and **Repository** to `ghcr.io/fiala06/justtherecipe:latest`. Leave **Network Type** on `Bridge`.
+4. Choose **Add another Path, Port, Variable**, pick **Port**, and set **Container Port** to `8080` and **Host Port** to any free port, such as `8090`.
+5. Choose **Apply**, then open `http://<your server>:8090`.
+
+If Unraid says access to the image is denied, the package is still private. On GitHub, open the package from your profile's **Packages** tab, then **Package settings**, and change its visibility to public.
+
+To update later, use **Check for Updates** on Unraid's Docker page.
+
+The app has no login. Keep it on your home network or behind a VPN rather than opening it to the internet.
+
+## Check which sites work
+
+Open the container's console on the server, or run this from Unraid's terminal with any links you like:
+
+```sh
+docker exec justtherecipe /justtherecipe check https://example.com/some-recipe https://example.org/another
+```
+
+It prints what it found for each link, or why it failed.
+
+## How it finds the recipe
+
+1. Recipe data that sites embed for search engines (schema.org JSON-LD, then microdata).
+2. If there is none, the lists under headings such as "Ingredients" and "Directions".
+
+Pages that only show the recipe after running JavaScript, and sites that block anything but a regular browser, won't work.
+
+## Links into your home network are blocked
+
+The server opens whatever link is pasted, so it only connects to public IPv4 addresses on ports 80 and 443. This is checked again on every redirect. IPv6 is not used, because devices at home often have public-looking IPv6 addresses.
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Port the app listens on inside the container |
+| `USER_AGENT` | Names this app | How the app identifies itself to recipe sites |
+
+## Development
+
+```sh
+cargo run    # http://localhost:8080
+cargo test
+```
