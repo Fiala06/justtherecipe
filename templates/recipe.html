@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ recipe.title }}{% endblock %}
+{% block nav %}<a href="/">{% if let Place::InCookbook(_) = place %}Your cookbook{% else %}New recipe{% endif %}</a>{% endblock %}
 {% block body %}
-<nav><a href="/">{% if let Place::InCookbook(_) = place %}Your cookbook{% else %}New recipe{% endif %}</a></nav>
 <main class="recipe">
 <header>
-{% if let Place::InCookbook(id) = place %}{% if has_photo %}<img src="/photos/{{ id }}" alt="">{% endif %}{% endif %}
+{% if let Some(photo) = photo %}<img src="{{ photo }}" alt="">{% endif %}
 <div>
 <h1>{{ recipe.title }}</h1>
 <p class="facts">
-{% if let Some(servings) = recipe.servings %}<span>{{ servings }}</span>{% endif %}
+{% if let Some(servings) = servings %}<span>{{ servings }}</span>{% endif %}
 {% if let Some(time) = recipe.total_time %}<span>{{ time }}</span>{% endif %}
 {% if let Some(source) = recipe.source_url %}<span>From <a href="{{ source }}" rel="noreferrer">{{ site }}</a></span>{% endif %}
 </p>
@@ -17,16 +17,31 @@
 <form action="/recipes" method="post"><input type="hidden" name="url" value="{{ recipe.source_url.as_deref().unwrap_or_default() }}"><button>Save to cookbook</button></form>
 {% when Place::AlreadySaved(id) %}
 <p>This is in your cookbook. <a href="/recipes/{{ id }}">Open the saved copy</a></p>
-{% when _ %}
+{% when Place::InCookbook(id) %}
+<p><a href="/recipes/{{ id }}/edit">Edit recipe</a></p>
+{% when Place::Unsaved %}
 {% endmatch %}
 </div>
 </header>
 <section class="ingredients">
 <h2>Ingredients</h2>
-{% for section in recipe.ingredients %}
+<form class="scaler" action="{{ scaler.path }}" method="get">
+{% if let Some(source) = scaler.source %}<input type="hidden" name="url" value="{{ source }}">{% endif %}
+<label for="servings">{{ scaler.label }}</label>
+<div class="stepper">
+{% if let Some(link) = scaler.fewer() %}<a href="{{ link }}" aria-label="One fewer">−</a>{% else %}<span aria-hidden="true">−</span>{% endif %}
+<input id="servings" name="servings" type="number" inputmode="decimal" min="0.1" max="10000" step="any" required value="{{ scaler.shown() }}">
+<a href="{{ scaler.more() }}" aria-label="One more">+</a>
+</div>
+<button class="plain">Update</button>
+</form>
+{% if scaler.is_changed() %}
+<p class="scaled" role="status">Amounts are changed from the original{% if let Some(original) = recipe.servings %} ({{ original }}){% endif %}. Sizes, and amounts in the instructions and notes, are not. <a href="{{ scaler.reset() }}">Show original</a></p>
+{% endif %}
+{% for section in ingredients %}
 {% if let Some(name) = section.name %}<h3>{{ name }}</h3>{% endif %}
 <ul>
-{% for item in section.items %}<li><label><input type="checkbox"><span>{{ item }}</span></label></li>
+{% for item in section.items %}<li><label><input type="checkbox"><span>{{ item.text }}{% if item.is_unchanged %} <em>(amount not changed)</em>{% endif %}</span></label></li>
 {% endfor %}
 </ul>
 {% else %}

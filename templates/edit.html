@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ title }}{% endblock %}
+{% block nav %}<a href="/recipes/{{ id }}">Cancel</a>{% endblock %}
+{% block body %}
+<main class="recipe narrow">
+<h1>Edit recipe</h1>
+{% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
+<form class="edit" action="/recipes/{{ id }}/edit" method="post">
+<label for="title">Title</label>
+<input id="title" name="title" type="text" required value="{{ title }}">
+<div class="pair">
+<div>
+<label for="servings">Servings</label>
+<input id="servings" name="servings" type="text" placeholder="4 servings" value="{{ servings }}">
+</div>
+<div>
+<label for="total_time">Time</label>
+<input id="total_time" name="total_time" type="text" placeholder="45 min" value="{{ total_time }}">
+</div>
+</div>
+<p class="quiet" id="help">In the two lists, put each item on its own line. Start a line with # and a space to make it a heading, like “# For the sauce”.</p>
+<label for="ingredients">Ingredients</label>
+<textarea id="ingredients" name="ingredients" rows="12" aria-describedby="help">
+{{ ingredients }}</textarea>
+<label for="steps">Instructions</label>
+<textarea id="steps" name="steps" rows="16" aria-describedby="help">
+{{ steps }}</textarea>
+<label for="notes">Notes</label>
+<textarea id="notes" name="notes" rows="5">
+{{ notes }}</textarea>
+<button>Save changes</button>
+</form>
+<h2>Photo</h2>
+<p>Adding a photo replaces the current one. Save any changes above first.</p>
+<form action="/recipes/{{ id }}/photo" method="post" enctype="multipart/form-data">
+<label for="file">Photo file</label>
+<div class="row">
+<input id="file" name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" required>
+<button class="plain">Use this photo</button>
+</div>
+</form>
+</main>
+{% endblock %}

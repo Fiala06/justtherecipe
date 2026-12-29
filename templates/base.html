@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ theme.id() }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,12 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<header class="top">
+<nav>{% block nav %}{% endblock %}</nav>
+<form class="theme" action="/theme" method="post" role="group" aria-label="Colors">
+{% for choice in Theme::ALL %}<button name="theme" value="{{ choice.id() }}" aria-pressed="{{ theme.is(choice) }}">{{ choice.label() }}</button>{% endfor %}
+</form>
+</header>
 {% block body %}{% endblock %}
 </body>
 </html>

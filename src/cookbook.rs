@@ -185,6 +185,21 @@ impl Cookbook {
         })
     }
 
+    /// Replaces a saved recipe. Its link, photo and address stay the same.
+    pub fn update(&self, id: u64, recipe: Recipe) -> Result<(), String> {
+        let recipe =
+            tidy(recipe).ok_or("A recipe needs a title and at least one ingredient or step.")?;
+        self.change(|book| {
+            let saved = book.recipes.iter_mut().find(|saved| saved.id == id);
+            saved.map(|saved| {
+                let old = std::mem::replace(&mut saved.recipe, recipe);
+                saved.recipe.source_url = old.source_url;
+                saved.recipe.image_url = old.image_url;
+            })
+        })?
+        .ok_or_else(|| "That recipe is no longer in the cookbook.".to_owned())
+    }
+
     pub fn remove(&self, id: u64) -> Result<(), String> {
         self.change(|book| book.recipes.retain(|saved| saved.id != id))?;
         let _ = fs::remove_file(self.photo_file(id));
@@ -204,12 +219,19 @@ impl Cookbook {
         self.photo_file(id).exists()
     }
 
+    /// A number that changes when the photo is replaced. `None` without one.
+    pub fn photo_version(&self, id: u64) -> Option<u128> {
+        let changed = fs::metadata(self.photo_file(id)).ok()?.modified().ok()?;
+        let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since.as_millis())
+    }
+
     pub fn photo(&self, id: u64) -> Option<(&'static str, Vec<u8>)> {
         let bytes = fs::read(self.photo_file(id)).ok()?;
         Some((picture_type(&bytes)?, bytes))
     }
 
-    /// Keeps a downloaded photo if it really is a picture.
+    /// Keeps a photo, replacing any old one, if it really is a picture.
     pub fn keep_photo(&self, id: u64, bytes: &[u8]) -> bool {
         // Holding the lock means the recipe can't be removed half-way.
         let book = self.book();
