@@ -682,6 +682,22 @@ struct Link {
     url: String,
 }
 
+/// The link in what was typed in the search box, if there is one. Sharing from
+/// an app often puts words around it.
+fn link_in(typed: &str) -> Option<&str> {
+    let mut words = typed.split_whitespace();
+    let full = |word: &&str| word.starts_with("https://") || word.starts_with("http://");
+    words.clone().find(full).or_else(|| {
+        let only = words.next().filter(|_| words.next().is_none())?;
+        let host = only.split(['/', '?', '#']).next()?;
+        let (name, ending) = host.rsplit_once('.')?;
+        let is_host = !name.is_empty()
+            && ending.len() >= 2
+            && ending.chars().all(|c| c.is_ascii_alphabetic());
+        is_host.then_some(only)
+    })
+}
+
 async fn home(
     State(app): State<App>,
     theme: Theme,
@@ -689,6 +705,9 @@ async fn home(
     Query(query): Query<HomeQuery>,
 ) -> Response {
     let pasted = query.url.trim();
+    if let (true, Some(link)) = (pasted.is_empty(), link_in(&query.q)) {
+        return Redirect::to(&format!("/?url={}", encoded(link))).into_response();
+    }
     if pasted.is_empty() {
         return page(
             StatusCode::OK,
@@ -1371,8 +1390,31 @@ mod tests {
         .render()
         .unwrap();
         assert!(
-            !html.contains("<script>") && !html.contains("<img") && !html.contains("\"onclick")
+            !html.contains("<script>")
+                && !html.contains("<img src=x")
+                && !html.contains("\"onclick")
         );
+    }
+
+    #[test]
+    fn links_are_told_from_searches() {
+        for (typed, link) in [
+            ("https://example.com/stew", Some("https://example.com/stew")),
+            (
+                "Try this! http://example.com/a?b=c",
+                Some("http://example.com/a?b=c"),
+            ),
+            (" www.example.com/stew ", Some("www.example.com/stew")),
+            ("example.com", Some("example.com")),
+            ("beef stew", None),
+            ("1.5 cups", None),
+            ("1.5", None),
+            ("st.", None),
+            ("mac & cheese", None),
+            ("", None),
+        ] {
+            assert_eq!(link_in(typed), link, "{typed}");
+        }
     }
 
     async fn start(cookbook: Result<Arc<Cookbook>, String>) -> (App, String) {

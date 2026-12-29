@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block body %}
-<main class="home{% if saved_count > 0 %} stocked{% endif %}">
-<h1>What are we cooking?</h1>
-<form action="/" method="get">
-<label for="url">Link to a recipe page</label>
-<div class="row">
-<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required{% if saved_count == 0 %} autofocus{% endif %} placeholder="https://" value="{{ pasted }}"{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
-<button>Get the recipe</button>
-</div>
+{% block logo %} aria-label="All recipes"><img src="/icon.svg" alt="">{% endblock %}
+{% block search %}
+<form class="find" action="/" method="get" role="search">
+{% if !collection.is_empty() %}<input type="hidden" name="c" value="{{ collection }}">{% endif %}
+<input name="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Paste a recipe link, or search your recipes by name or ingredient" placeholder="Paste a recipe link or search"{% if saved_count == 0 %} autofocus{% endif %} value="{% if pasted.is_empty() %}{{ search }}{% else %}{{ pasted }}{% endif %}">
+<button aria-label="Go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-7 7 7-7 7"/></svg></button>
 </form>
-{% if saving_off.is_none() %}<p class="quiet">No link? <a href="/new">Type in a recipe</a></p>{% endif %}
+{% endblock %}
+{% block body %}
+<main class="cookbook">
+<p class="offscreen" id="status" role="status"></p>
 {% if let Some(problem) = problem %}
-<div class="problem" id="problem" role="alert">
+<div class="problem" role="alert">
 <p>{{ problem }}</p>
 {% if let Some(source) = source %}<p><a href="{{ source }}" rel="noreferrer">Open the original page</a></p>{% endif %}
 </div>
@@ -19,41 +19,34 @@
 {% if let Some(reason) = saving_off %}
 <div class="problem"><p>{{ reason }}</p></div>
 {% else if saved_count == 0 %}
-<p class="quiet">Recipes you save will show up here. Have some already? <a href="/import">Import a file</a>.</p>
+<h1>What are we cooking?</h1>
+<p>Paste a link to a recipe page in the box above to see just the recipe. The ones you save show up here.</p>
+<p>No link? <a href="/new">Type in a recipe</a> or <a href="/import">import a file</a>.</p>
 {% else %}
-<section class="cookbook">
-<h2>Your cookbook</h2>
-<form action="/" method="get" role="search">
-<label for="q">Search {% if collection.is_empty() %}{{ saved_count }} saved recipe{% if saved_count != 1 %}s{% endif %}{% else %}{{ collection }}{% endif %} by name or ingredient</label>
-<div class="row">
-{% if !collection.is_empty() %}<input type="hidden" name="c" value="{{ collection }}">{% endif %}
-<input id="q" name="q" type="search" value="{{ search }}">
-<button class="plain">Search</button>
-</div>
-</form>
+<h1 class="offscreen">Recipes</h1>
 <p class="chips">
-{% if !collections.is_empty() %}<a href="/"{% if collection.is_empty() %} aria-current="true"{% endif %}>All</a>{% endif %}
+<a href="/"{% if collection.is_empty() %} aria-current="true"{% endif %}>All <small>{{ saved_count }}</small></a>
 {% for (name, count) in collections %}<a href="/?c={{ name|urlencode }}"{% if name.to_lowercase() == collection.to_lowercase() %} aria-current="true"{% endif %}>{{ name }} <small>{{ count }}</small></a>
 {% endfor %}
 {% if collection.is_empty() %}<a class="add" href="/collection">New collection</a>{% else %}<a class="add" href="/collection?name={{ collection|urlencode }}">Edit {{ collection }}</a>{% endif %}
 </p>
+<svg hidden><symbol id="bowl" viewBox="0 0 24 24"><path d="M3 11h18c0 5-3 8-7 9h-4c-4-1-7-4-7-9zM8.5 8c-1.5-2 1.5-2.5 0-5M12 8c-1.5-2 1.5-2.5 0-5M15.5 8c-1.5-2 1.5-2.5 0-5"/></symbol></svg>
+<div id="results" data-count="{{ cards.len() }}">
 {% if cards.is_empty() && search.is_empty() %}
 <p>This collection is empty. <a href="/">Show all recipes</a></p>
 {% else if cards.is_empty() %}
-<p>Nothing matches “{{ search }}”. <a href="/">Show all recipes</a></p>
+<p>Nothing{% if !collection.is_empty() %} in {{ collection }}{% endif %} matches “{{ search }}”. <a href="/">Show all recipes</a></p>
 {% else %}
 <ul class="cards">
 {% for card in cards %}<li><a href="/recipes/{{ card.id }}">
-{% if let Some(photo) = card.photo %}<img src="{{ photo }}" alt="" loading="lazy">{% else %}<span class="no-photo"></span>{% endif %}
+{% if let Some(photo) = card.photo %}<img src="{{ photo }}" alt="" loading="lazy">{% else %}<span class="no-photo"><svg aria-hidden="true"><use href="#bowl"/></svg></span>{% endif %}
 <span class="name">{{ card.title }}</span>
 {% if let Some(time) = card.total_time %}<span class="quiet">{{ time }}</span>{% endif %}
 </a></li>
 {% endfor %}
 </ul>
-{% if !search.is_empty() %}<p><a href="/">Show all recipes</a></p>{% endif %}
 {% endif %}
-<p class="quiet"><a href="/import">Import a file</a> or <a href="/cookbook.json">download a copy of your cookbook</a>.</p>
-</section>
+</div>
 {% endif %}
 </main>
 {% endblock %}
