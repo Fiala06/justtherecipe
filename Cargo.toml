@@ -1,13 +1,14 @@
 [package]
 name = "justtherecipe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 askama = "0.16"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 encoding_rs = "0.8"
+nix = { version = "0.31", features = ["user"] }
 regex = "1"
 reqwest = { version = "0.13", features = ["gzip", "brotli", "stream"] }
 scraper = "0.29"

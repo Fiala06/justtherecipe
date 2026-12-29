@@ -1,6 +1,6 @@
 # justtherecipe
 
-A small self-hosted web app: paste a link to a recipe page and see only the recipe. It is written in Rust and runs as one small container. It stores nothing.
+A small self-hosted web app: paste a link to a recipe page and see only the recipe. Save the ones you like to a family cookbook. It is written in Rust and runs as one small container.
 
 ## Run it on Unraid
 
@@ -10,14 +10,40 @@ Merging to `main` builds the container image and publishes it as `ghcr.io/fiala0
 2. In Unraid, open **Docker** and choose **Add Container**.
 3. Set **Name** to `justtherecipe` and **Repository** to `ghcr.io/fiala06/justtherecipe:latest`. Leave **Network Type** on `Bridge`.
 4. Choose **Add another Path, Port, Variable**, pick **Port**, and set **Container Port** to `8080` and **Host Port** to any free port, such as `8090`. If the container won't start because the port is already in use, pick another host port.
-5. Optional: turn on **Advanced View** and set **WebUI** to `http://[IP]:[PORT:8080]/`, exactly as written. Unraid fills in the address and host port, and the container's icon then gets a **WebUI** link.
-6. Choose **Apply**, then open `http://<your server>:8090`.
+5. Choose **Add another Path, Port, Variable** again, pick **Path**, and set **Container Path** to `/data` and **Host Path** to `/mnt/user/appdata/justtherecipe`. Saved recipes live there. Without it the app still shows recipes but won't save any, because an update would delete them.
+6. Optional: turn on **Advanced View** and set **WebUI** to `http://[IP]:[PORT:8080]/`, exactly as written. Unraid fills in the address and host port, and the container's icon then gets a **WebUI** link. Set **Icon URL** to `https://raw.githubusercontent.com/Fiala06/justtherecipe/main/static/icon.png`.
+7. Choose **Apply**, then open `http://<your server>:8090`.
 
 If Unraid says access to the image is denied, the package is still private. On GitHub, open the package from your profile's **Packages** tab, then **Package settings**, and change its visibility to public.
 
 To update later, use **Check for Updates** on Unraid's Docker page.
 
 The app has no login. Keep it on your home network or behind a VPN rather than opening it to the internet.
+
+## Your cookbook
+
+- **Save:** open a recipe from its link and choose **Save to cookbook**. Its photo is copied too, when the site allows it.
+- **Import:** open `/import` and choose a `.json` export. Recipes you already have are skipped, so importing twice is safe.
+- **Back up:** copy the folder mapped to `/data`. The app can also download the recipes, without photos, as a file that can be imported again.
+
+An import file looks like this. Only a title and either ingredients or steps are required:
+
+```json
+{
+  "recipes": [
+    {
+      "title": "Garlic toast",
+      "source_url": "https://example.com/garlic-toast",
+      "image_url": "https://example.com/garlic-toast.jpg",
+      "servings": "4 servings",
+      "total_time": "10 min",
+      "ingredients": [{ "name": null, "items": ["Bread", "Garlic butter"] }],
+      "steps": [{ "name": null, "items": ["Spread.", "Toast."] }],
+      "notes": "Good with soup."
+    }
+  ]
+}
+```
 
 ## Check which sites work
 
@@ -46,10 +72,14 @@ The server opens whatever link is pasted, so it only connects to public IPv4 add
 | --- | --- | --- |
 | `PORT` | `8080` | Port the app listens on inside the container |
 | `USER_AGENT` | Names this app | How the app identifies itself to recipe sites |
+| `DATA_DIR` | `/data` | Folder for saved recipes. Setting it turns off the check that the folder is mapped |
+| `PUID`, `PGID` | `99`, `100` | User and group that own the saved files. The defaults are Unraid's `nobody:users` |
+
+The container starts as root only to take ownership of the mapped folder, then switches to that user.
 
 ## Development
 
 ```sh
-cargo run    # http://localhost:8080
+DATA_DIR=./data cargo run    # http://localhost:8080
 cargo test
 ```

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block body %}
-<main class="home">
+<main class="home{% if saved_count > 0 %} stocked{% endif %}">
 <h1>What are we cooking?</h1>
 <form action="/" method="get">
 <label for="url">Link to a recipe page</label>
 <div class="row">
-<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus placeholder="https://" value="{{ pasted }}"{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
+<input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required{% if saved_count == 0 %} autofocus{% endif %} placeholder="https://" value="{{ pasted }}"{% if problem.is_some() %} aria-describedby="problem"{% endif %}>
 <button>Get the recipe</button>
 </div>
 </form>
@@ -14,6 +14,36 @@
 <p>{{ problem }}</p>
 {% if let Some(source) = source %}<p><a href="{{ source }}" rel="noreferrer">Open the original page</a></p>{% endif %}
 </div>
+{% endif %}
+{% if let Some(reason) = saving_off %}
+<div class="problem"><p>{{ reason }}</p></div>
+{% else if saved_count == 0 %}
+<p class="quiet">Recipes you save will show up here. Have some already? <a href="/import">Import a file</a>.</p>
+{% else %}
+<section class="cookbook">
+<h2>Your cookbook</h2>
+<form action="/" method="get" role="search">
+<label for="q">Search {{ saved_count }} saved recipe{% if saved_count != 1 %}s{% endif %} by name or ingredient</label>
+<div class="row">
+<input id="q" name="q" type="search" value="{{ search }}">
+<button class="plain">Search</button>
+</div>
+</form>
+{% if cards.is_empty() %}
+<p>Nothing matches “{{ search }}”. <a href="/">Show all recipes</a></p>
+{% else %}
+<ul class="cards">
+{% for card in cards %}<li><a href="/recipes/{{ card.id }}">
+{% if card.has_photo %}<img src="/photos/{{ card.id }}" alt="" loading="lazy">{% else %}<span class="no-photo"></span>{% endif %}
+<span class="name">{{ card.title }}</span>
+{% if let Some(time) = card.total_time %}<span class="quiet">{{ time }}</span>{% endif %}
+</a></li>
+{% endfor %}
+</ul>
+{% if !search.is_empty() %}<p><a href="/">Show all recipes</a></p>{% endif %}
+{% endif %}
+<p class="quiet"><a href="/import">Import a file</a> or <a href="/cookbook.json">download a copy of your cookbook</a>.</p>
+</section>
 {% endif %}
 </main>
 {% endblock %}

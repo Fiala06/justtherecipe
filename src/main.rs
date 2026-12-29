@@ -1,20 +1,16 @@
+mod cookbook;
 mod fetch;
 mod recipe;
+mod web;
 
-use std::{env, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode, sync::Arc};
 
-use askama::Template;
-use axum::{
-    Router,
-    extract::{Query, State},
-    http::{StatusCode, header},
-    response::{Html, IntoResponse, Response},
-    routing::get,
-};
-use serde::Deserialize;
+use cookbook::Cookbook;
+use fetch::Fetcher;
+use web::look_up;
 
-use fetch::{Fetcher, link_from};
-use recipe::Recipe;
+/// Where the container keeps saved recipes, unless `DATA_DIR` says otherwise.
+const CONTAINER_DATA: &str = "/data";
 
 const DEFAULT_USER_AGENT: &str = concat!(
     "Mozilla/5.0 (compatible; justtherecipe/",
@@ -22,136 +18,12 @@ const DEFAULT_USER_AGENT: &str = concat!(
     "; personal recipe viewer)"
 );
 
-const NO_RECIPE: &str = "No recipe was found on that page. It may be a list of recipes, or the site may only show the recipe after the page has loaded.";
-
-#[derive(Template)]
-#[template(path = "home.html")]
-struct HomePage<'a> {
-    pasted: &'a str,
-    problem: Option<String>,
-    source: Option<String>,
-}
-
-#[derive(Template)]
-#[template(path = "recipe.html")]
-struct RecipePage<'a> {
-    recipe: &'a Recipe,
-    source: &'a str,
-    site: &'a str,
-}
-
-#[derive(Deserialize)]
-struct Paste {
-    #[serde(default)]
-    url: String,
-}
-
-/// Downloads a page and finds its recipe. Also returns the page's address.
-async fn look_up(fetcher: &Fetcher, pasted: &str) -> Result<(Recipe, url::Url), String> {
-    let link = link_from(pasted).map_err(|error| error.to_string())?;
-    let (html, link) = fetcher
-        .page(link)
-        .await
-        .map_err(|error| error.to_string())?;
-    // Parsing a big page takes a while, so keep it off the async threads.
-    let recipe = tokio::task::spawn_blocking(move || recipe::extract(&html))
-        .await
-        .ok()
-        .flatten()
-        .ok_or(NO_RECIPE)?;
-    Ok((recipe, link))
-}
-
-async fn home(State(fetcher): State<Fetcher>, Query(paste): Query<Paste>) -> Response {
-    let pasted = paste.url.trim();
-    if pasted.is_empty() {
-        return page(
-            StatusCode::OK,
-            &HomePage {
-                pasted: "",
-                problem: None,
-                source: None,
-            },
-        );
-    }
-    match look_up(&fetcher, pasted).await {
-        Ok((recipe, link)) => page(
-            StatusCode::OK,
-            &RecipePage {
-                recipe: &recipe,
-                source: link.as_str(),
-                site: link
-                    .host_str()
-                    .unwrap_or_default()
-                    .trim_start_matches("www."),
-            },
-        ),
-        Err(problem) => page(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &HomePage {
-                pasted,
-                problem: Some(problem),
-                source: link_from(pasted).ok().map(String::from),
-            },
-        ),
-    }
-}
-
-fn page(status: StatusCode, template: &impl Template) -> Response {
-    match template.render() {
-        Ok(html) => (
-            status,
-            [
-                (
-                    header::CONTENT_SECURITY_POLICY,
-                    "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-                ),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                (header::REFERRER_POLICY, "no-referrer"),
-            ],
-            Html(html),
-        )
-            .into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-}
-
-fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        body,
-    )
-}
-
-fn app(fetcher: Fetcher) -> Router {
-    Router::new()
-        .route("/", get(home))
-        .route(
-            "/style.css",
-            get(|| async {
-                asset(
-                    "text/css; charset=utf-8",
-                    include_str!("../static/style.css"),
-                )
-            }),
-        )
-        .route(
-            "/icon.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../static/icon.svg")) }),
-        )
-        .route("/healthz", get(|| async { "ok" }))
-        .with_state(fetcher)
-}
-
 /// `justtherecipe check <link>...` tries links and prints what was found.
 async fn check(fetcher: &Fetcher, links: &[String]) -> ExitCode {
     let mut failed = false;
     for link in links {
         match look_up(fetcher, link).await {
-            Ok((recipe, _)) => {
+            Ok(recipe) => {
                 let total = |sections: &[recipe::Section]| {
                     sections.iter().map(|s| s.items.len()).sum::<usize>()
                 };
@@ -201,8 +73,48 @@ async fn stop_signal() {
     }
 }
 
+/// The container starts as root so that it can take ownership of the mapped
+/// folder, whoever created it. It then continues as an ordinary user:
+/// `PUID`/`PGID`, or Unraid's usual `nobody:users`.
+fn give_up_root(data: &std::path::Path) -> Result<(), String> {
+    use nix::unistd::{Gid, Uid, geteuid, setgid, setgroups, setuid};
+    if !geteuid().is_root() {
+        return Ok(());
+    }
+    let id = |name: &str, default: u32| match env::var(name) {
+        Err(_) => Ok(default),
+        Ok(value) => value
+            .parse()
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or(format!("{name} must be a number above 0")),
+    };
+    let (user, group) = (id("PUID", 99)?, id("PGID", 100)?);
+    if data.is_dir()
+        && let Err(error) = std::os::unix::fs::chown(data, Some(user), Some(group))
+    {
+        eprintln!("Could not take ownership of {}: {error}", data.display());
+    }
+    setgroups(&[])
+        .and_then(|()| setgid(Gid::from_raw(group)))
+        .and_then(|()| setuid(Uid::from_raw(user)))
+        .map_err(|error| format!("Could not switch to user {user}: {error}"))
+}
+
+fn main() -> ExitCode {
+    let chosen = env::var_os("DATA_DIR").map(PathBuf::from);
+    let data = chosen.clone().unwrap_or_else(|| CONTAINER_DATA.into());
+    if env::args().len() == 1
+        && let Err(problem) = give_up_root(&data)
+    {
+        eprintln!("{problem}");
+        return ExitCode::FAILURE;
+    }
+    run(data, chosen.is_none())
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run(data: PathBuf, must_be_mapped: bool) -> ExitCode {
     let port = match env::var("PORT").map(|port| port.parse()) {
         Err(_) => 8080,
         Ok(Ok(port)) => port,
@@ -234,6 +146,13 @@ async fn main() -> ExitCode {
         None => {}
     }
 
+    let cookbook = Cookbook::open(&data, must_be_mapped);
+    if let Err(problem) = &cookbook {
+        eprintln!("Saving recipes is off: {problem}");
+    }
+    let app = web::App::new(fetcher, cookbook.map(Arc::new));
+    app.fetch_missing_photos();
+
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -242,7 +161,7 @@ async fn main() -> ExitCode {
         }
     };
     println!("Listening on port {port}");
-    match axum::serve(listener, app(fetcher))
+    match axum::serve(listener, web::router(app))
         .with_graceful_shutdown(stop_signal())
         .await
     {
@@ -251,32 +170,5 @@ async fn main() -> ExitCode {
             eprintln!("Server stopped: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recipe_text_is_escaped() {
-        let recipe = Recipe {
-            title: "<script>alert(1)</script>".into(),
-            ingredients: vec![recipe::Section {
-                name: None,
-                items: vec!["<img src=x>".into()],
-            }],
-            ..Recipe::default()
-        };
-        let html = RecipePage {
-            recipe: &recipe,
-            source: "https://example.com/\"onclick=\"x",
-            site: "example.com",
-        }
-        .render()
-        .unwrap();
-        assert!(
-            !html.contains("<script>") && !html.contains("<img") && !html.contains("\"onclick")
-        );
     }
 }
