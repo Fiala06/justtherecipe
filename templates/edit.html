@@ -1,37 +1,65 @@
 {% extends "base.html" %}
 {% block title %}{% if id.is_some() %}Edit {{ title }}{% else %}New recipe{% endif %}{% endblock %}
-{% block body %}
-<main class="recipe narrow">
+{% block top %}
+<header class="bar">
+<div>
+<a class="back" href="{% if let Some(id) = id %}/recipes/{{ id }}{% else %}/{% endif %}" aria-label="Back without saving"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg></a>
 <h1>{% if id.is_some() %}Edit recipe{% else %}New recipe{% endif %}</h1>
+<button form="recipe">Save</button>
+</div>
+</header>
+{% endblock %}
+{% block body %}
+<main class="editor">
 {% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
-<form class="edit" action="{% if let Some(id) = id %}/recipes/{{ id }}/edit{% else %}/new{% endif %}" method="post">
+<form id="recipe" class="edit" action="{% if let Some(id) = id %}/recipes/{{ id }}/edit{% else %}/new{% endif %}" method="post">
 <label for="title">Title</label>
 <input id="title" name="title" type="text" required value="{{ title }}">
-<div class="pair">
+<div class="amounts">
 <div>
 <label for="servings">Servings</label>
+<div class="count">
+<button type="button" data-step="-1" aria-label="One fewer" hidden>−</button>
 <input id="servings" name="servings" type="text" placeholder="4 servings" value="{{ servings }}">
-</div>
-<div>
-<label for="total_time">Time</label>
-<input id="total_time" name="total_time" type="text" placeholder="45 min" value="{{ total_time }}">
+<button type="button" data-step="1" aria-label="One more" hidden>+</button>
 </div>
 </div>
-<p class="quiet" id="help">In the two lists, put each item on its own line. Start a line with # and a space to make it a heading, like “# For the sauce”.</p>
-<label for="ingredients">Ingredients</label>
-<textarea id="ingredients" name="ingredients" rows="12" aria-describedby="help">
+<fieldset>
+<legend>Time</legend>
+<input type="hidden" name="total_time" value="{{ total_time }}">
+<select name="hours" aria-label="Hours"><option value="">-- hr</option>
+{% for choice in hour_choices() %}<option value="{{ choice }}"{% if *choice == *hours %} selected{% endif %}>{{ choice }} hr</option>{% endfor %}
+</select>
+<select name="minutes" aria-label="Minutes"><option value="">-- min</option>
+{% for choice in minute_choices() %}<option value="{{ choice }}"{% if *choice == *minutes %} selected{% endif %}>{{ choice }} min</option>{% endfor %}
+</select>
+{% if has_other_time() %}<p class="quiet hint">Now “{{ total_time }}”. Choose a time to replace it.</p>{% endif %}
+</fieldset>
+</div>
+<p class="quiet plain-help">Put each item on its own line. Start a line with # and a space to make it a heading, like “# For the sauce”.</p>
+<div class="columns">
+<section>
+<h2><label for="ingredients">Ingredients</label></h2>
+<textarea id="ingredients" name="ingredients" rows="12" data-boxes="ingredient">
 {{ ingredients }}</textarea>
-<label for="steps">Instructions</label>
-<textarea id="steps" name="steps" rows="16" aria-describedby="help">
+</section>
+<section>
+<h2><label for="steps">Instructions</label></h2>
+<textarea id="steps" name="steps" rows="16" data-boxes="step">
 {{ steps }}</textarea>
+</section>
+</div>
+<div class="extras">
 <label for="notes">Notes</label>
-<textarea id="notes" name="notes" rows="5">
+<textarea id="notes" name="notes" rows="4">
 {{ notes }}</textarea>
 <label for="collections">Collections</label>
 <input id="collections" name="collections" type="text" placeholder="Smoker, Weeknight" value="{{ collections }}" aria-describedby="collections-help">
 <p class="quiet hint" id="collections-help">Separate them with commas.{% if !known_collections.is_empty() %} You have: {{ known_collections|join(", ") }}.{% endif %}</p>
 <p class="actions"><button>{% if id.is_some() %}Save changes{% else %}Save recipe{% endif %}</button> <a href="{% if let Some(id) = id %}/recipes/{{ id }}{% else %}/{% endif %}">Cancel</a></p>
+</div>
 </form>
+<div class="extras">
 {% if let Some(id) = id %}
 <h2>Photo</h2>
 <p>Adding a photo replaces the current one. Save any changes above first.</p>
@@ -45,5 +73,7 @@
 {% else %}
 <p class="quiet">You can add a photo after saving, from the recipe’s Edit page.</p>
 {% endif %}
+</div>
 </main>
+<script src="/editor.js" defer></script>
 {% endblock %}

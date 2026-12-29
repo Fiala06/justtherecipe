@@ -10,12 +10,12 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header class="top">
+{% block top %}<header class="top">
 <nav><a href="/">Recipes</a> <a href="/groceries">Groceries</a></nav>
 <form class="theme" action="/theme" method="post" role="group" aria-label="Colors">
 {% for choice in Theme::ALL %}<button name="theme" value="{{ choice.id() }}" aria-pressed="{{ theme.is(choice) }}">{{ choice.label() }}</button>{% endfor %}
 </form>
-</header>
+</header>{% endblock %}
 {% block body %}{% endblock %}
 </body>
 </html>

@@ -261,12 +261,37 @@ fn total_time(data: &Value) -> Option<String> {
     let total = minutes("totalTime")
         .filter(|m| *m > 0)
         .or_else(|| Some(minutes("prepTime").unwrap_or(0) + minutes("cookTime").unwrap_or(0)))?;
-    match (total / 60, total % 60) {
+    time_text(total)
+}
+
+pub fn time_text(minutes: u32) -> Option<String> {
+    match (minutes / 60, minutes % 60) {
         (0, 0) => None,
         (0, m) => Some(format!("{m} min")),
         (h, 0) => Some(format!("{h} hr")),
         (h, m) => Some(format!("{h} hr {m} min")),
     }
+}
+
+/// Reads "1 hr 5 min" or "3 hours 10 minutes". `None` for anything else, such
+/// as "overnight" or "30 min plus chilling".
+pub fn minutes_in(text: &str) -> Option<u32> {
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(\d{1,4})\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)\b\.?").unwrap()
+    });
+    let rest = PART.replace_all(text, "");
+    if !rest.chars().all(|c| c.is_whitespace() || c == ',') {
+        return None;
+    }
+    let total = PART.captures_iter(text).filter_map(|part| {
+        let count: u32 = part[1].parse().ok()?;
+        Some(match part[2].to_lowercase().as_bytes()[0] {
+            b'd' => count * 1440,
+            b'h' => count * 60,
+            _ => count,
+        })
+    });
+    Some(total.sum()).filter(|total| *total > 0)
 }
 
 /// Reads an ISO 8601 duration such as `PT1H30M`.
@@ -650,6 +675,22 @@ mod tests {
             .iter()
             .flat_map(|s| s.items.iter().map(String::as_str))
             .collect()
+    }
+
+    #[test]
+    fn times_are_read() {
+        for (text, minutes) in [
+            ("5 minutes", Some(5)),
+            ("3 hours 10 minutes", Some(190)),
+            ("1 hr 5 min", Some(65)),
+            ("1 day", Some(1440)),
+            ("overnight", None),
+            ("30 min plus chilling", None),
+            ("", None),
+        ] {
+            assert_eq!(minutes_in(text), minutes, "{text}");
+        }
+        assert_eq!(time_text(65).as_deref(), Some("1 hr 5 min"));
     }
 
     #[test]

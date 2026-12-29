@@ -532,7 +532,12 @@ struct EditPage {
     problem: Option<String>,
     title: String,
     servings: String,
+    /// The time before editing, kept if the two choices below aren't changed.
     total_time: String,
+    #[serde(default)]
+    hours: String,
+    #[serde(default)]
+    minutes: String,
     ingredients: String,
     steps: String,
     notes: String,
@@ -542,19 +547,44 @@ struct EditPage {
 
 impl EditPage {
     fn new(theme: Theme, id: u64, recipe: Recipe, cookbook: &Cookbook) -> Self {
+        let total_time = recipe.total_time.unwrap_or_default();
+        let (hours, minutes) = time_choice(&total_time);
         Self {
             theme,
+            hours,
+            minutes,
             id: Some(id),
             known_collections: collection_names(cookbook),
             problem: None,
             collections: recipe.collections.join(", "),
             title: recipe.title,
             servings: recipe.servings.unwrap_or_default(),
-            total_time: recipe.total_time.unwrap_or_default(),
+            total_time,
             ingredients: Section::to_text(&recipe.ingredients, "\n"),
             steps: Section::to_text(&recipe.steps, "\n\n"),
             notes: recipe.notes.unwrap_or_default(),
         }
+    }
+
+    fn has_other_time(&self) -> bool {
+        !self.total_time.is_empty() && recipe::minutes_in(&self.total_time).is_none()
+    }
+
+    fn hour_choices(&self) -> Vec<String> {
+        choices((0..=24).chain([36, 48, 72]), &self.hours)
+    }
+
+    fn minute_choices(&self) -> Vec<String> {
+        choices((0..60).step_by(5), &self.minutes)
+    }
+
+    fn time(&self) -> Option<String> {
+        let chosen = (self.hours.clone(), self.minutes.clone());
+        if chosen == time_choice(&self.total_time) {
+            return Some(self.total_time.clone());
+        }
+        let number = |text: &str| text.parse::<u32>().unwrap_or(0).min(9999);
+        recipe::time_text(number(&self.hours) * 60 + number(&self.minutes))
     }
 
     fn recipe(&self) -> Recipe {
@@ -569,7 +599,7 @@ impl EditPage {
         Recipe {
             title: self.title.clone(),
             servings: Some(servings),
-            total_time: Some(self.total_time.clone()),
+            total_time: self.time(),
             ingredients: Section::from_text(&self.ingredients),
             steps: Section::from_text(&self.steps),
             notes: Some(self.notes.replace("\r\n", "\n")),
@@ -577,6 +607,22 @@ impl EditPage {
             ..Recipe::default()
         }
     }
+}
+
+/// What the hour and minute lists show for a time, or nothing in either.
+fn time_choice(text: &str) -> (String, String) {
+    match recipe::minutes_in(text) {
+        Some(total) => ((total / 60).to_string(), (total % 60).to_string()),
+        None => (String::new(), String::new()),
+    }
+}
+
+/// The usual choices, and the current one if it isn't among them.
+fn choices(usual: impl Iterator<Item = u32>, current: &str) -> Vec<String> {
+    let mut numbers: Vec<u32> = usual.chain(current.parse()).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    numbers.iter().map(u32::to_string).collect()
 }
 
 fn collection_names(cookbook: &Cookbook) -> Vec<String> {
@@ -1256,6 +1302,15 @@ pub fn router(app: App) -> Router {
             }),
         )
         .route(
+            "/editor.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../static/editor.js"),
+                )
+            }),
+        )
+        .route(
             "/icon.svg",
             get(|| async { asset("image/svg+xml", include_str!("../static/icon.svg")) }),
         )
@@ -1356,7 +1411,7 @@ mod tests {
         assert!(!read("/?q=chicken").await.contains("Beef stew"));
 
         // Twice as many servings, then an edit, then an edit that can't work.
-        let edit = "title=Lamb+stew&servings=2&total_time=&ingredients=1+cup+peas&steps=%23+Day+1%0D%0ASimmer.&notes=";
+        let edit = "title=Lamb+stew&servings=2&total_time=5+minutes&hours=1&minutes=30&ingredients=1+cup+peas&steps=%23+Day+1%0D%0ASimmer.&notes=";
         let edited = send("/recipes/1/edit", &address, edit).await.unwrap();
         assert_eq!(edited.url().path(), "/recipes/1");
         let html = read("/recipes/1?servings=4").await;
@@ -1364,6 +1419,7 @@ mod tests {
             "Lamb stew",
             "4 servings",
             "2 cups peas",
+            "1 hr 30 min",
             "Day 1",
             "example.com",
         ] {

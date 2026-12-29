@@ -83,9 +83,51 @@ form.scaler > label { margin: 0; }
 .edit { max-width: 46rem; margin-top: 1.5rem; }
 .edit label { display: block; margin: 1.25rem 0 .35rem; }
 .edit input, .edit textarea { display: block; width: 100%; border: 1px solid var(--quiet); background: var(--paper); color: inherit; }
-.edit textarea { line-height: 1.5; resize: vertical; field-sizing: content; min-height: 8rem; }
-.edit .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-.edit #help { margin: 1.75rem 0 0; }
+.edit textarea { line-height: 1.5; resize: vertical; }
+[hidden] { display: none !important; }
+
+.bar { position: sticky; top: 0; z-index: 2; margin: -1.25rem -1.25rem 1.5rem; padding: .7rem 1.25rem; background: var(--paper); border-bottom: 1px solid var(--line); }
+.bar > div { display: flex; align-items: center; gap: 1rem; max-width: 66rem; margin: 0 auto; }
+.bar h1 { flex: 1; font-size: 1.35rem; }
+.bar button { padding: .55rem 1.1rem; }
+.back { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin-left: -.6rem; border-radius: .5rem; color: var(--ink); }
+.back:hover { background: var(--tint); }
+.back svg { width: 1.6rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.editor { max-width: 66rem; margin: 0 auto; }
+.editor .edit { max-width: none; margin: 0; }
+.editor .edit > label:first-of-type { margin-top: 0; }
+.editor h2 { margin: 0 0 .8rem; }
+.editor h2 label { margin: 0; }
+.edit input, .edit textarea, .edit select, .count { border: 2px solid var(--line); border-radius: .6rem; }
+.edit select { font: inherit; padding: .7rem .6rem; background: var(--paper); color: inherit; }
+.edit input:focus, .edit textarea:focus, .edit select:focus { outline: none; border-color: var(--ink); }
+.amounts { display: flex; flex-wrap: wrap; gap: 0 2.5rem; padding-bottom: 1.75rem; margin-bottom: 1.75rem; border-bottom: 1px solid var(--line); }
+.amounts fieldset { margin: 1.25rem 0 0; padding: 0; border: 0; }
+.edit select, .count { min-height: 3.2rem; }
+.amounts legend { padding: 0; margin-bottom: .35rem; }
+.count { display: flex; width: 15rem; max-width: 100%; }
+.count:focus-within { border-color: var(--ink); }
+.edit .count input { flex: 1; min-width: 0; padding-inline: .2rem; border: 0; text-align: center; background: none; }
+.count button { width: 2.9rem; padding: 0; background: none; color: var(--accent); font-size: 1.5rem; font-weight: 400; }
+.columns { display: grid; gap: 2.5rem; }
+.extras { max-width: 42rem; margin-top: 2rem; }
+
+.boxes { list-style: none; }
+.boxes li { position: relative; margin-bottom: .75rem; }
+.edit .box { resize: none; overflow: hidden; padding: .7rem 1rem; }
+.boxes .heading { margin-top: 1.4rem; }
+.boxes .heading:first-child { margin-top: 0; }
+.heading .box { font-weight: 700; background: var(--tint); }
+.steps.boxes { counter-reset: step; margin: 0; }
+.steps.boxes li { margin-bottom: .75rem; padding: 0 0 0 2.4rem; max-width: none; }
+.steps.boxes .heading { counter-reset: step; padding-left: 0; }
+.steps.boxes li:not(.heading) { counter-increment: step; }
+.steps.boxes li:not(.heading)::before { content: counter(step); position: absolute; left: 0; top: .6rem; width: 1.8rem; color: var(--accent); font-size: 1.25rem; font-weight: 700; line-height: 1.5; }
+.box-tools { display: none; position: absolute; right: .6rem; bottom: calc(100% - .7rem); z-index: 1; border: 2px solid var(--ink); border-radius: .6rem; background: var(--paper); }
+.active .box-tools { display: flex; }
+.box-tools button { width: 2.8rem; height: 1.9rem; padding: 0; background: none; color: var(--ink); font-weight: 400; }
+.box-tools button:hover { background: var(--tint); }
 .actions { margin: 1.5rem 0 3rem; display: flex; align-items: center; gap: 1.25rem; }
 .hint { margin: .4rem 0 .5rem; font-size: 1rem; }
 
@@ -141,6 +183,7 @@ ul, ol { margin: 0; padding: 0; }
 .steps li::marker { color: var(--accent); font-weight: 700; }
 
 @media (min-width: 52rem) {
+  .columns { grid-template-columns: 5fr 7fr; gap: 4rem; }
   .recipe:not(.narrow) { display: grid; grid-template-columns: 20rem 1fr; column-gap: 3.5rem; align-items: start; }
   .recipe header { grid-column: 1 / -1; }
   .steps { margin-top: 0; }

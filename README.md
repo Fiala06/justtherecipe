@@ -22,7 +22,7 @@ The app has no login. Keep it on your home network or behind a VPN rather than o
 
 ## Your cookbook
 
-- **Edit:** open a saved recipe and choose **Edit recipe** to change its text or photo.
+- **Edit:** open a saved recipe and choose **Edit** to change its text or photo. Each ingredient and step has its own box. Press Enter for a new box, Backspace in an empty one to remove it, and Alt with the up or down arrow to move it. The small buttons on the box you are in do the same.
 - **Servings:** change the number above the ingredients and the amounts follow. The saved recipe stays as it was, and amounts inside the instructions are not changed.
 - **Colors:** choose light, dark or automatic at the top of any page. Each device remembers its own choice.
 - **Save:** open a recipe from its link and choose **Save to cookbook**. Its photo is copied too, when the site allows it.
