@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ recipe.title }}{% endblock %}
+{% block body %}
+<nav><a href="/">New recipe</a></nav>
+<main class="recipe">
+<header>
+<h1>{{ recipe.title }}</h1>
+<p class="facts">
+{% if let Some(servings) = recipe.servings %}<span>{{ servings }}</span>{% endif %}
+{% if let Some(time) = recipe.total_time %}<span>{{ time }}</span>{% endif %}
+<span>From <a href="{{ source }}" rel="noreferrer">{{ site }}</a></span>
+</p>
+</header>
+<section class="ingredients">
+<h2>Ingredients</h2>
+{% for section in recipe.ingredients %}
+{% if let Some(name) = section.name %}<h3>{{ name }}</h3>{% endif %}
+<ul>
+{% for item in section.items %}<li><label><input type="checkbox"><span>{{ item }}</span></label></li>
+{% endfor %}
+</ul>
+{% else %}
+<p>This page didn’t list ingredients separately. Check the original page.</p>
+{% endfor %}
+</section>
+<section class="steps">
+<h2>Instructions</h2>
+{% for section in recipe.steps %}
+{% if let Some(name) = section.name %}<h3>{{ name }}</h3>{% endif %}
+<ol>
+{% for item in section.items %}<li>{{ item }}</li>
+{% endfor %}
+</ol>
+{% else %}
+<p>This page didn’t list instructions separately. Check the original page.</p>
+{% endfor %}
+</section>
+</main>
+{% endblock %}
