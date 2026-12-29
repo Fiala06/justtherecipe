@@ -61,12 +61,90 @@ function makeBoxes(source) {
       button.addEventListener("click", action);
       tools.append(button);
     }
-    row.append(box, tools);
+    // For a finger or mouse. The buttons do the same for everyone else.
+    const handle = element("span", "handle", { title: "Drag to move" });
+    handle.setAttribute("aria-hidden", "true");
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || list.querySelector(".dragging")) return;
+      event.preventDefault();
+      if (document.activeElement !== box) document.activeElement.blur();
+      activate(row);
+      drag(row, handle, event);
+    });
+    row.append(box, handle, tools);
     if (after) after.after(row);
     else list.prepend(row);
     fit(box);
     label();
     return box;
+  }
+
+  function activate(row) {
+    document.querySelector(".boxes .active")?.classList.remove("active");
+    row.classList.add("active");
+  }
+
+  // Dragging moves the other rows around this one: moving the row itself in
+  // the page would end the browser's hold on the finger or mouse.
+  function drag(row, handle, start) {
+    const grabbed = start.clientY - row.getBoundingClientRect().top;
+    const before = [...list.children].indexOf(row);
+    let pointer = start.clientY;
+    let frame = 0;
+
+    function place() {
+      const top = pointer - grabbed;
+      const bottom = top + row.offsetHeight;
+      const middle = (other) => {
+        const box = other.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      let next = row.nextElementSibling;
+      let previous = row.previousElementSibling;
+      if (next && bottom > middle(next)) {
+        for (; next && bottom > middle(next); next = row.nextElementSibling) row.before(next);
+      } else {
+        for (; previous && top < middle(previous); previous = row.previousElementSibling) row.after(previous);
+      }
+      row.style.transform = "";
+      row.style.transform = `translateY(${top - row.getBoundingClientRect().top}px)`;
+    }
+
+    // Near the top or bottom of the screen, the page scrolls along.
+    function follow() {
+      const above = document.querySelector(".bar").offsetHeight + 40 - pointer;
+      const below = pointer - (innerHeight - 60);
+      const by = above > 0 ? -above : Math.max(0, below);
+      if (by) {
+        scrollBy(0, Math.max(-14, Math.min(14, by / 4)));
+        place();
+      }
+      frame = requestAnimationFrame(follow);
+    }
+
+    function onMove(event) {
+      if (event.pointerId !== start.pointerId) return;
+      pointer = event.clientY;
+      place();
+    }
+
+    function finish(event) {
+      if (event.pointerId !== start.pointerId) return;
+      cancelAnimationFrame(frame);
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("lostpointercapture", finish);
+      row.classList.remove("dragging");
+      row.style.transform = "";
+      if ([...list.children].indexOf(row) === before) return;
+      label();
+      save();
+    }
+
+    handle.setPointerCapture(start.pointerId);
+    row.classList.add("dragging");
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("lostpointercapture", finish);
+    frame = requestAnimationFrame(follow);
   }
 
   function move(row, by) {
@@ -88,10 +166,7 @@ function makeBoxes(source) {
   }
 
   // The tools stay on the last box used, even when a button takes the focus.
-  list.addEventListener("focusin", (event) => {
-    document.querySelector(".boxes .active")?.classList.remove("active");
-    event.target.closest("li").classList.add("active");
-  });
+  list.addEventListener("focusin", (event) => activate(event.target.closest("li")));
 
   list.addEventListener("input", (event) => {
     const box = event.target;
@@ -161,6 +236,37 @@ function makeBoxes(source) {
 
 document.querySelector(".plain-help").hidden = true;
 document.querySelectorAll("[data-boxes]").forEach(makeBoxes);
+
+// The title and notes grow with their text too.
+const title = form.elements.title;
+for (const box of [title, form.elements.notes]) {
+  box.classList.add("grows");
+  box.addEventListener("input", () => fit(box));
+  addEventListener("resize", () => fit(box));
+  fit(box);
+}
+title.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") event.preventDefault();
+});
+
+// A chosen photo is shown straight away, and stored on Save.
+const file = form.elements.file;
+const frame = file.parentElement;
+const picture = frame.querySelector("img");
+const saved = { src: picture.getAttribute("src"), text: frame.querySelector("span").textContent };
+frame.classList.add("tidy");
+file.addEventListener("change", () => {
+  const [chosen] = file.files;
+  const tooLarge = chosen?.size > 19 * 1024 * 1024;
+  if (tooLarge) file.value = "";
+  const shown = chosen && !tooLarge ? URL.createObjectURL(chosen) : saved.src;
+  if (shown) picture.src = shown;
+  picture.hidden = !shown;
+  frame.classList.toggle("empty", !shown);
+  frame.querySelector("span").textContent = tooLarge
+    ? "That photo is over 19 MB. Choose a smaller one."
+    : shown ? "Change photo" : saved.text;
+});
 
 const servings = document.getElementById("servings");
 for (const button of document.querySelectorAll("[data-step]")) {
