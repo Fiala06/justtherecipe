@@ -409,7 +409,7 @@ fn is_own_form(headers: &HeaderMap) -> bool {
     sender.is_some() && (sender == text("host") || sender == text("x-forwarded-host"))
 }
 
-fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
+fn asset(content_type: &'static str, body: impl IntoResponse) -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, content_type),
@@ -445,6 +445,10 @@ pub fn router(app: App) -> Router {
         .route(
             "/icon.svg",
             get(|| async { asset("image/svg+xml", include_str!("../static/icon.svg")) }),
+        )
+        .route(
+            "/icon.png",
+            get(|| async { asset("image/png", include_bytes!("../static/icon.png").as_slice()) }),
         )
         .route("/healthz", get(|| async { "ok" }))
         .fallback(not_found)
