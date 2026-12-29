@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Groceries{% endblock %}
+{% block body %}
+<main class="recipe narrow groceries">
+<h1>Groceries</h1>
+{% if let Some(problem) = problem %}
+<div class="problem" role="alert"><p>{{ problem }}</p></div>
+{% else %}
+<form action="/groceries" method="post">
+<label for="item">Add an item</label>
+<div class="row">
+<input id="item" name="item" type="text" required autocomplete="off">
+<button>Add</button>
+</div>
+</form>
+{% if groups.is_empty() %}
+<p class="quiet">The list is empty. Everyone who uses this app shares it. To add a recipe’s ingredients, open the recipe and choose Add to grocery list.</p>
+{% else %}
+<p class="tools">
+<button type="button" class="link" data-copy="{{ to_buy }}" data-list hidden>Copy list</button>
+<button type="button" class="link" data-print hidden>Print</button>
+</p>
+{% for group in groups %}
+{% if let Some(recipe) = group.recipe %}<h2>{{ recipe }}</h2>{% else if groups.len() > 1 %}<h2>Other items</h2>{% endif %}
+<ul>
+{% for item in group.items %}<li><form action="/groceries/{{ item.id }}" method="post"><button class="tick" name="done" value="{% if item.done %}0{% else %}1{% endif %}" aria-pressed="{{ item.done }}">{{ item.text }}</button></form></li>
+{% endfor %}
+</ul>
+{% endfor %}
+<form class="clear" action="/groceries/clear" method="post">
+<button class="plain" name="what" value="done">Remove ticked items</button>
+</form>
+<details>
+<summary>Empty the whole list</summary>
+<form action="/groceries/clear" method="post"><p>This can’t be undone, and the list is shared.</p><button class="plain" name="what" value="all">Empty the list</button></form>
+</details>
+{% endif %}
+{% endif %}
+</main>
+{% endblock %}

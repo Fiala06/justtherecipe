@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ recipe.title }}{% endblock %}
-{% block nav %}<a href="/">{% if let Place::InCookbook(_) = place %}Your cookbook{% else %}New recipe{% endif %}</a>{% endblock %}
 {% block body %}
 <main class="recipe">
 <header>
@@ -18,9 +17,15 @@
 {% when Place::AlreadySaved(id) %}
 <p>This is in your cookbook. <a href="/recipes/{{ id }}">Open the saved copy</a></p>
 {% when Place::InCookbook(id) %}
-<p><a href="/recipes/{{ id }}/edit">Edit recipe</a></p>
+{% if !recipe.collections.is_empty() %}<p class="chips">{% for name in recipe.collections %}<a href="/?c={{ name|urlencode }}">{{ name }}</a>
+{% endfor %}</p>{% endif %}
 {% when Place::Unsaved %}
 {% endmatch %}
+<p class="tools">
+{% if let Place::InCookbook(id) = place %}<a href="/recipes/{{ id }}/edit">Edit</a>{% endif %}
+<button type="button" class="link" data-print hidden>Print</button>
+<button type="button" class="link" data-copy="{{ copy_link }}" hidden>Copy link</button>
+</p>
 </div>
 </header>
 <section class="ingredients">
@@ -38,19 +43,32 @@
 {% if scaler.is_changed() %}
 <p class="scaled" role="status">Amounts are changed from the original{% if let Some(original) = recipe.servings %} ({{ original }}){% endif %}. Sizes, and amounts in the instructions and notes, are not. <a href="{{ scaler.reset() }}">Show original</a></p>
 {% endif %}
+<form class="units segments" action="/units" method="post" role="group" aria-label="Units">
+{% for choice in Units::ALL %}<button name="units" value="{{ choice.id() }}" aria-pressed="{{ units.is(choice) }}">{{ choice.label() }}</button>{% endfor %}
+</form>
+{% if !units.is(&Units::AsWritten) %}<p class="quiet hint">Converted amounts are rounded. Package sizes, lengths, and temperatures without an F or C stay as written.</p>{% endif %}
+{% let mut index = 0 %}
 {% for section in ingredients %}
 {% if let Some(name) = section.name %}<h3>{{ name }}</h3>{% endif %}
 <ul>
-{% for item in section.items %}<li><label><input type="checkbox"><span>{{ item.text }}{% if item.is_unchanged %} <em>(amount not changed)</em>{% endif %}</span></label></li>
+{% for item in section.items %}<li><label><input type="checkbox" form="shop" name="have" value="{{ index }}"><span>{{ item.text }}{% if item.is_unchanged %} <em>(amount not changed)</em>{% endif %}</span></label></li>{% set index = index + 1 %}
 {% endfor %}
 </ul>
 {% else %}
 <p>This page didn’t list ingredients separately. Check the original page.</p>
 {% endfor %}
+{% if can_shop && !ingredients.is_empty() %}
+<form id="shop" action="/groceries" method="post">
+{% if let Place::InCookbook(id) = place %}<input type="hidden" name="recipe" value="{{ id }}">{% else if let Some(source) = recipe.source_url %}<input type="hidden" name="url" value="{{ source }}">{% endif %}
+<input type="hidden" name="servings" value="{{ scaler.shown() }}">
+<button class="plain">Add to grocery list</button>
+<p class="quiet hint">Ingredients you’ve ticked are left out.</p>
+</form>
+{% endif %}
 </section>
 <section class="steps">
 <h2>Instructions</h2>
-{% for section in recipe.steps %}
+{% for section in steps %}
 {% if let Some(name) = section.name %}<h3>{{ name }}</h3>{% endif %}
 <ol>
 {% for item in section.items %}<li>{{ item }}</li>

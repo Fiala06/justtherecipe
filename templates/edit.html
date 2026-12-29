@@ -1,11 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ title }}{% endblock %}
-{% block nav %}<a href="/recipes/{{ id }}">Cancel</a>{% endblock %}
+{% block title %}{% if id.is_some() %}Edit {{ title }}{% else %}New recipe{% endif %}{% endblock %}
 {% block body %}
 <main class="recipe narrow">
-<h1>Edit recipe</h1>
+<h1>{% if id.is_some() %}Edit recipe{% else %}New recipe{% endif %}</h1>
 {% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
-<form class="edit" action="/recipes/{{ id }}/edit" method="post">
+<form class="edit" action="{% if let Some(id) = id %}/recipes/{{ id }}/edit{% else %}/new{% endif %}" method="post">
 <label for="title">Title</label>
 <input id="title" name="title" type="text" required value="{{ title }}">
 <div class="pair">
@@ -28,8 +27,12 @@
 <label for="notes">Notes</label>
 <textarea id="notes" name="notes" rows="5">
 {{ notes }}</textarea>
-<button>Save changes</button>
+<label for="collections">Collections</label>
+<input id="collections" name="collections" type="text" placeholder="Smoker, Weeknight" value="{{ collections }}" aria-describedby="collections-help">
+<p class="quiet hint" id="collections-help">Separate them with commas.{% if !known_collections.is_empty() %} You have: {{ known_collections|join(", ") }}.{% endif %}</p>
+<p class="actions"><button>{% if id.is_some() %}Save changes{% else %}Save recipe{% endif %}</button> <a href="{% if let Some(id) = id %}/recipes/{{ id }}{% else %}/{% endif %}">Cancel</a></p>
 </form>
+{% if let Some(id) = id %}
 <h2>Photo</h2>
 <p>Adding a photo replaces the current one. Save any changes above first.</p>
 <form action="/recipes/{{ id }}/photo" method="post" enctype="multipart/form-data">
@@ -39,5 +42,8 @@
 <button class="plain">Use this photo</button>
 </div>
 </form>
+{% else %}
+<p class="quiet">You can add a photo after saving, from the recipe’s Edit page.</p>
+{% endif %}
 </main>
 {% endblock %}

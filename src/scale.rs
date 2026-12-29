@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-const NUMBER: &str = r"(?:(?:\d+\s*[-\s]\s*)?\d+\s*[/⁄]\s*[1-9]\d*|\d*\s*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d{1,3}(?:,\d{3})+|\d*\.\d+|\d+)";
+pub const NUMBER: &str = r"(?:(?:\d+\s*[-\s]\s*)?\d+\s*[/⁄]\s*[1-9]\d*|\d*\s*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d{1,3}(?:,\d{3})+|\d*\.\d+|\d+)";
 const MEASURE: &str = r"(?i:cups?|tablespoons?|tbsps?|tbs|teaspoons?|tsps?|fl\.?\s*oz|ounces?|oz|pounds?|lbs?|grams?|g|kilograms?|kg|milliliters?|millilitres?|ml|cl|dl|liters?|litres?|l|quarts?|qts?|pints?|pts?|gallons?)\b";
 
 const FRACTIONS: [(f64, &str); 9] = [
@@ -22,7 +22,8 @@ const FRACTIONS: [(f64, &str); 9] = [
     (7.0 / 8.0, "⅞"),
 ];
 
-fn pattern(text: &str) -> Regex {
+/// Builds a pattern, filling in `RANGE` ("2" or "2-3") and `MEASURE`.
+pub fn pattern(text: &str) -> Regex {
     Regex::new(
         &text
             .replace(
@@ -143,7 +144,7 @@ fn amount(text: &str, factor: f64, metric: bool) -> (String, bool) {
     (text.into_owned(), largest > 1.0)
 }
 
-fn value(text: &str) -> Option<f64> {
+pub fn value(text: &str) -> Option<f64> {
     let text = text.trim().replace(',', "").replace('⁄', "/");
     let vulgar = |c: char| {
         Some(match c {
@@ -211,6 +212,36 @@ fn written(value: f64, decimal: bool) -> String {
         3.0.. => plain((value * 10.0).round() / 10.0),
         _ => plain(value),
     }
+}
+
+/// The simplest amount within 6% that measuring cups and spoons can make:
+/// a whole number if possible, then halves, thirds and quarters, then eighths.
+pub fn kitchen_number(value: f64) -> String {
+    let whole = value.floor();
+    let is_close = |part: f64| (whole + part - value).abs() / value < 0.06;
+    if whole > 0.0 && is_close(0.0) {
+        return plain(whole);
+    }
+    if is_close(1.0) {
+        return plain(whole + 1.0);
+    }
+    let whole_text = if whole > 0.0 {
+        plain(whole)
+    } else {
+        String::new()
+    };
+    let halves_first: [&[usize]; 3] = [&[4], &[1, 2, 6, 7], &[0, 3, 5, 8]];
+    for parts in halves_first {
+        let close = parts.iter().map(|index| FRACTIONS[*index]);
+        let distance = |part: f64| (whole + part - value).abs();
+        let nearest = close
+            .filter(|(part, _)| is_close(*part))
+            .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)));
+        if let Some((_, sign)) = nearest {
+            return format!("{whole_text}{sign}");
+        }
+    }
+    written(value, true)
 }
 
 fn is_metric(rest: &str) -> bool {

@@ -9,7 +9,9 @@ use std::{
 use askama::Template;
 use axum::{
     Form, Router,
-    extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, Request, State},
+    extract::{
+        DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, RawForm, Request, State,
+    },
     http::{HeaderMap, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
@@ -21,8 +23,10 @@ use url::Url;
 use crate::{
     cookbook::{Cookbook, Imported},
     fetch::{Fetcher, link_from},
+    groceries::{Groceries, Item},
     recipe::{self, Recipe, Section},
     scale,
+    units::{self, Units},
 };
 
 const NO_RECIPE: &str = "No recipe was found on that page. It may be a list of recipes, or the site may only show the recipe after the page has loaded.";
@@ -34,6 +38,7 @@ pub struct App {
     fetcher: Fetcher,
     /// The cookbook, or why saving is off.
     cookbook: Result<Arc<Cookbook>, String>,
+    groceries: Result<Arc<Groceries>, String>,
     /// Recipes just looked at, so saving one needn't download it again.
     recent: Arc<Mutex<VecDeque<Recipe>>>,
     fetching_photos: Arc<tokio::sync::Mutex<()>>,
@@ -41,9 +46,15 @@ pub struct App {
 
 impl App {
     pub fn new(fetcher: Fetcher, cookbook: Result<Arc<Cookbook>, String>) -> Self {
+        let groceries = cookbook
+            .as_ref()
+            .map_err(String::clone)
+            .and_then(|cookbook| Groceries::open(cookbook.folder().join("groceries.json")))
+            .map(Arc::new);
         Self {
             fetcher,
             cookbook,
+            groceries,
             recent: Arc::default(),
             fetching_photos: Arc::default(),
         }
@@ -146,17 +157,61 @@ impl Theme {
     }
 }
 
+/// A choice kept in a cookie by [`choose`].
+fn cookie<'a>(parts: &'a Parts, name: &str) -> &'a str {
+    let cookies = parts.headers.get_all(header::COOKIE).iter();
+    cookies
+        .filter_map(|cookies| cookies.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='))
+        .find(|(found, _)| *found == name)
+        .map_or("", |(_, value)| value)
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for Theme {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
-        let cookies = parts.headers.get_all(header::COOKIE).iter();
-        Ok(cookies
-            .filter_map(|cookies| cookies.to_str().ok())
-            .flat_map(|cookies| cookies.split(';'))
-            .find_map(|cookie| cookie.trim().strip_prefix("theme="))
-            .map(Self::named)
-            .unwrap_or_default())
+        Ok(Self::named(cookie(parts, "theme")))
+    }
+}
+
+impl Units {
+    const ALL: [Self; 3] = [Self::AsWritten, Self::Us, Self::Metric];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::AsWritten => "original",
+            Self::Us => "us",
+            Self::Metric => "metric",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::AsWritten => "As written",
+            Self::Us => "US",
+            Self::Metric => "Metric",
+        }
+    }
+
+    fn is(self, other: &Self) -> bool {
+        self == *other
+    }
+
+    fn named(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|units| units.id() == name)
+            .unwrap_or_default()
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Units {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        Ok(Self::named(cookie(parts, "units")))
     }
 }
 
@@ -165,7 +220,20 @@ struct ThemeChoice {
     theme: String,
 }
 
+#[derive(Deserialize)]
+struct UnitsChoice {
+    units: String,
+}
+
 async fn choose_theme(headers: HeaderMap, Form(choice): Form<ThemeChoice>) -> Response {
+    choose(&headers, "theme", Theme::named(&choice.theme).id())
+}
+
+async fn choose_units(headers: HeaderMap, Form(choice): Form<UnitsChoice>) -> Response {
+    choose(&headers, "units", Units::named(&choice.units).id())
+}
+
+fn choose(headers: &HeaderMap, name: &str, value: &str) -> Response {
     // Back to the page the button was on. Only the path is used, so this
     // can't be made to lead to another site.
     let back = headers
@@ -174,10 +242,7 @@ async fn choose_theme(headers: HeaderMap, Form(choice): Form<ThemeChoice>) -> Re
         .map(|link| link[url::Position::BeforePath..url::Position::AfterQuery].to_owned())
         .filter(|path| path.starts_with('/') && !path.starts_with("//"))
         .unwrap_or_else(|| "/".into());
-    let cookie = format!(
-        "theme={}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly",
-        Theme::named(&choice.theme).id()
-    );
+    let cookie = format!("{name}={value}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly");
     ([(header::SET_COOKIE, cookie)], Redirect::to(&back)).into_response()
 }
 
@@ -194,6 +259,11 @@ struct Card {
     photo: Option<String>,
 }
 
+/// Turns text into part of a link.
+fn encoded(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
 #[derive(Template, Default)]
 #[template(path = "home.html")]
 struct HomePage {
@@ -205,22 +275,27 @@ struct HomePage {
     saving_off: Option<String>,
     saved_count: usize,
     search: String,
+    /// The collection being shown, or nothing for all recipes.
+    collection: String,
+    collections: Vec<(String, usize)>,
     cards: Vec<Card>,
 }
 
 impl HomePage {
-    fn new(app: &App, theme: Theme, search: &str) -> Self {
+    fn new(app: &App, theme: Theme, search: &str, collection: &str) -> Self {
         let mut page = Self {
             theme,
             search: search.to_owned(),
+            collection: collection.to_owned(),
             ..Self::default()
         };
         match &app.cookbook {
             Err(problem) => page.saving_off = Some(problem.clone()),
             Ok(cookbook) => {
                 page.saved_count = cookbook.len();
+                page.collections = cookbook.collections();
                 page.cards = cookbook
-                    .search(search)
+                    .search(search, collection)
                     .into_iter()
                     .map(|saved| Card {
                         id: saved.id,
@@ -283,6 +358,60 @@ impl Scaler {
     }
 }
 
+/// A recipe's ingredients for a number of servings, in the chosen units.
+struct Portion {
+    /// Servings in the recipe as written, if it says.
+    known: Option<f64>,
+    now: f64,
+    original: f64,
+}
+
+impl Portion {
+    fn new(recipe: &Recipe, wanted: Option<&str>) -> Self {
+        let known = recipe.servings.as_deref().and_then(scale::servings_in);
+        let original = known.unwrap_or(1.0);
+        let now = wanted
+            .and_then(|wanted| wanted.trim().parse::<f64>().ok())
+            .filter(|wanted| (0.1..=10_000.0).contains(wanted))
+            .unwrap_or(original);
+        Self {
+            known,
+            now,
+            original,
+        }
+    }
+
+    fn is_changed(&self) -> bool {
+        self.now != self.original
+    }
+
+    fn factor(&self) -> f64 {
+        self.now / self.original
+    }
+
+    fn ingredients(&self, recipe: &Recipe, units: Units) -> Vec<IngredientList> {
+        let show = |line: &String| {
+            let scaled = self
+                .is_changed()
+                .then(|| scale::ingredient(line, self.factor()))
+                .flatten();
+            Ingredient {
+                is_unchanged: self.is_changed()
+                    && scaled.is_none()
+                    && line.contains(|c: char| c.is_numeric()),
+                text: units::ingredient(scaled.as_ref().unwrap_or(line), units),
+            }
+        };
+        let sections = recipe.ingredients.iter();
+        sections
+            .map(|section| IngredientList {
+                name: section.name.clone(),
+                items: section.items.iter().map(show).collect(),
+            })
+            .collect()
+    }
+}
+
 struct Ingredient {
     text: String,
     /// Has a number that couldn't be scaled with the rest.
@@ -301,6 +430,12 @@ struct RecipePage<'a> {
     recipe: &'a Recipe,
     servings: Option<String>,
     ingredients: Vec<IngredientList>,
+    steps: Vec<Section>,
+    units: Units,
+    /// The original page, or this one for recipes without a link.
+    copy_link: String,
+    /// Whether there is a grocery list to add to.
+    can_shop: bool,
     scaler: Scaler,
     site: String,
     photo: Option<String>,
@@ -310,6 +445,7 @@ struct RecipePage<'a> {
 impl<'a> RecipePage<'a> {
     fn new(
         theme: Theme,
+        units: Units,
         recipe: &'a Recipe,
         place: Place,
         photo: Option<String>,
@@ -326,48 +462,26 @@ impl<'a> RecipePage<'a> {
             .trim_start_matches("www.")
             .to_owned();
 
-        let known = recipe.servings.as_deref().and_then(scale::servings_in);
-        let original = known.unwrap_or(1.0);
-        let now = wanted
-            .and_then(|wanted| wanted.trim().parse::<f64>().ok())
-            .filter(|wanted| (0.1..=10_000.0).contains(wanted))
-            .unwrap_or(original);
-        let factor = now / original;
-        let is_changed = now != original;
+        let portion = Portion::new(recipe, wanted);
+        let is_changed = portion.is_changed();
         let (path, source_field) = match place {
             Place::InCookbook(id) => (format!("/recipes/{id}"), None),
             _ => ("/".to_owned(), recipe.source_url.clone()),
         };
         let query = match &source_field {
             Some(source) => {
-                let source: String =
-                    url::form_urlencoded::byte_serialize(source.as_bytes()).collect();
-                format!("url={source}&")
+                format!("url={}&", encoded(source))
             }
             None => String::new(),
         };
-        let ingredients = recipe
-            .ingredients
-            .iter()
-            .map(|section| IngredientList {
-                name: section.name.clone(),
-                items: section
-                    .items
-                    .iter()
-                    .map(|line| {
-                        let scaled = is_changed
-                            .then(|| scale::ingredient(line, factor))
-                            .flatten();
-                        Ingredient {
-                            is_unchanged: is_changed
-                                && scaled.is_none()
-                                && line.contains(|c: char| c.is_numeric()),
-                            text: scaled.unwrap_or_else(|| line.clone()),
-                        }
-                    })
-                    .collect(),
-            })
-            .collect();
+        let steps = recipe.steps.iter().map(|section| Section {
+            name: section.name.clone(),
+            items: section
+                .items
+                .iter()
+                .map(|step| units::temperatures(step, units))
+                .collect(),
+        });
         Self {
             theme,
             recipe,
@@ -375,13 +489,17 @@ impl<'a> RecipePage<'a> {
                 .servings
                 .as_deref()
                 .map(|text| match is_changed {
-                    true => scale::servings_text(text, factor),
+                    true => scale::servings_text(text, portion.factor()),
                     false => text.to_owned(),
                 })
-                .filter(|_| known.is_some() || !is_changed),
-            ingredients,
+                .filter(|_| portion.known.is_some() || !is_changed),
+            ingredients: portion.ingredients(recipe, units),
+            steps: steps.collect(),
+            units,
+            can_shop: !matches!(place, Place::Unsaved),
+            copy_link: recipe.source_url.clone().unwrap_or_else(|| path.clone()),
             scaler: Scaler {
-                label: match (&recipe.servings, known) {
+                label: match (&recipe.servings, portion.known) {
                     (_, None) => "Batches",
                     (Some(text), _) if !text.to_lowercase().contains("serv") => "Makes",
                     _ => "Servings",
@@ -389,8 +507,8 @@ impl<'a> RecipePage<'a> {
                 link: format!("{path}?{query}servings="),
                 source: source_field,
                 path,
-                now,
-                original,
+                now: portion.now,
+                original: portion.original,
             },
             site,
             photo,
@@ -400,13 +518,16 @@ impl<'a> RecipePage<'a> {
 }
 
 /// A recipe as text boxes. The same names are used in the form.
-#[derive(Template, Deserialize)]
+#[derive(Template, Default, Deserialize)]
 #[template(path = "edit.html")]
 struct EditPage {
     #[serde(skip)]
     theme: Theme,
+    /// `None` for a new recipe.
     #[serde(skip)]
-    id: u64,
+    id: Option<u64>,
+    #[serde(skip)]
+    known_collections: Vec<String>,
     #[serde(skip)]
     problem: Option<String>,
     title: String,
@@ -415,14 +536,18 @@ struct EditPage {
     ingredients: String,
     steps: String,
     notes: String,
+    #[serde(default)]
+    collections: String,
 }
 
 impl EditPage {
-    fn new(theme: Theme, id: u64, recipe: Recipe) -> Self {
+    fn new(theme: Theme, id: u64, recipe: Recipe, cookbook: &Cookbook) -> Self {
         Self {
             theme,
-            id,
+            id: Some(id),
+            known_collections: collection_names(cookbook),
             problem: None,
+            collections: recipe.collections.join(", "),
             title: recipe.title,
             servings: recipe.servings.unwrap_or_default(),
             total_time: recipe.total_time.unwrap_or_default(),
@@ -448,9 +573,15 @@ impl EditPage {
             ingredients: Section::from_text(&self.ingredients),
             steps: Section::from_text(&self.steps),
             notes: Some(self.notes.replace("\r\n", "\n")),
+            collections: self.collections.split(',').map(str::to_owned).collect(),
             ..Recipe::default()
         }
     }
+}
+
+fn collection_names(cookbook: &Cookbook) -> Vec<String> {
+    let collections = cookbook.collections().into_iter();
+    collections.map(|(name, _)| name).collect()
 }
 
 #[derive(Template)]
@@ -475,6 +606,8 @@ struct HomeQuery {
     url: String,
     #[serde(default)]
     q: String,
+    #[serde(default)]
+    c: String,
     servings: Option<String>,
 }
 
@@ -488,10 +621,18 @@ struct Link {
     url: String,
 }
 
-async fn home(State(app): State<App>, theme: Theme, Query(query): Query<HomeQuery>) -> Response {
+async fn home(
+    State(app): State<App>,
+    theme: Theme,
+    units: Units,
+    Query(query): Query<HomeQuery>,
+) -> Response {
     let pasted = query.url.trim();
     if pasted.is_empty() {
-        return page(StatusCode::OK, &HomePage::new(&app, theme, query.q.trim()));
+        return page(
+            StatusCode::OK,
+            &HomePage::new(&app, theme, query.q.trim(), query.c.trim()),
+        );
     }
     // Changing the servings shows the same recipe again, so skip the download.
     let again = query.servings.is_some().then(|| app.remembered(pasted));
@@ -511,7 +652,14 @@ async fn home(State(app): State<App>, theme: Theme, Query(query): Query<HomeQuer
             };
             page(
                 StatusCode::OK,
-                &RecipePage::new(theme, &recipe, place, None, query.servings.as_deref()),
+                &RecipePage::new(
+                    theme,
+                    units,
+                    &recipe,
+                    place,
+                    None,
+                    query.servings.as_deref(),
+                ),
             )
         }
         Err(problem) => page(
@@ -520,7 +668,7 @@ async fn home(State(app): State<App>, theme: Theme, Query(query): Query<HomeQuer
                 pasted: pasted.to_owned(),
                 problem: Some(problem),
                 source: link_from(pasted).ok().map(String::from),
-                ..HomePage::new(&app, theme, "")
+                ..HomePage::new(&app, theme, "", "")
             },
         ),
     }
@@ -547,6 +695,7 @@ async fn save(State(app): State<App>, theme: Theme, Form(link): Form<Link>) -> R
 async fn saved_recipe(
     State(app): State<App>,
     theme: Theme,
+    units: Units,
     Path(id): Path<u64>,
     Query(query): Query<SavedQuery>,
 ) -> Response {
@@ -558,6 +707,7 @@ async fn saved_recipe(
             StatusCode::OK,
             &RecipePage::new(
                 theme,
+                units,
                 &recipe,
                 Place::InCookbook(id),
                 photo_link(cookbook, id),
@@ -569,9 +719,26 @@ async fn saved_recipe(
 }
 
 async fn edit_form(State(app): State<App>, theme: Theme, Path(id): Path<u64>) -> Response {
-    match app.cookbook.ok().and_then(|cookbook| cookbook.get(id)) {
-        Some(recipe) => page(StatusCode::OK, &EditPage::new(theme, id, recipe)),
+    let Ok(cookbook) = app.cookbook else {
+        return not_found(theme).await;
+    };
+    match cookbook.get(id) {
+        Some(recipe) => page(StatusCode::OK, &EditPage::new(theme, id, recipe, &cookbook)),
         None => not_found(theme).await,
+    }
+}
+
+async fn new_form(State(app): State<App>, theme: Theme) -> Response {
+    match app.cookbook {
+        Ok(cookbook) => page(
+            StatusCode::OK,
+            &EditPage {
+                theme,
+                known_collections: collection_names(&cookbook),
+                ..EditPage::default()
+            },
+        ),
+        Err(problem) => message(theme, StatusCode::CONFLICT, problem),
     }
 }
 
@@ -581,21 +748,284 @@ async fn edit(
     Path(id): Path<u64>,
     Form(form): Form<EditPage>,
 ) -> Response {
+    let result = app.cookbook.clone().and_then(|cookbook| {
+        cookbook.update(id, form.recipe())?;
+        Ok(id)
+    });
+    after_edit(&app, theme, Some(id), form, result)
+}
+
+async fn create(State(app): State<App>, theme: Theme, Form(form): Form<EditPage>) -> Response {
     let result = app
         .cookbook
-        .and_then(|cookbook| cookbook.update(id, form.recipe()));
-    match result {
-        Ok(()) => Redirect::to(&format!("/recipes/{id}")).into_response(),
-        // Show the form again with everything that was typed.
+        .clone()
+        .and_then(|cookbook| cookbook.create(form.recipe()));
+    after_edit(&app, theme, None, form, result)
+}
+
+/// Shows the recipe, or the form again with everything that was typed.
+fn after_edit(
+    app: &App,
+    theme: Theme,
+    id: Option<u64>,
+    form: EditPage,
+    result: Result<u64, String>,
+) -> Response {
+    let problem = match result {
+        Ok(id) => return Redirect::to(&format!("/recipes/{id}")).into_response(),
+        Err(problem) => problem,
+    };
+    let known_collections = app.cookbook.as_ref().map(|book| collection_names(book));
+    page(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        &EditPage {
+            theme,
+            id,
+            known_collections: known_collections.unwrap_or_default(),
+            problem: Some(problem),
+            ..form
+        },
+    )
+}
+
+/// The fields of a form where one name can appear several times.
+struct Fields(Vec<(String, String)>);
+
+impl Fields {
+    fn read(body: &[u8]) -> Self {
+        Self(url::form_urlencoded::parse(body).into_owned().collect())
+    }
+
+    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        let named = self.0.iter().filter(move |(found, _)| found == name);
+        named.map(|(_, value)| value.as_str())
+    }
+
+    fn one<'a>(&'a self, name: &'a str) -> &'a str {
+        self.all(name).next().unwrap_or_default()
+    }
+
+    fn numbers<T: std::str::FromStr>(&self, name: &str) -> Vec<T> {
+        self.all(name)
+            .filter_map(|value| value.parse().ok())
+            .collect()
+    }
+}
+
+struct Choice {
+    id: u64,
+    title: String,
+    is_in: bool,
+}
+
+#[derive(Template)]
+#[template(path = "collection.html")]
+struct CollectionPage {
+    theme: Theme,
+    problem: Option<String>,
+    /// The name before editing, or nothing for a new collection.
+    old: String,
+    name: String,
+    recipes: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct CollectionQuery {
+    #[serde(default)]
+    name: String,
+}
+
+async fn collection_form(
+    State(app): State<App>,
+    theme: Theme,
+    Query(query): Query<CollectionQuery>,
+) -> Response {
+    let cookbook = match app.cookbook {
+        Ok(cookbook) => cookbook,
+        Err(problem) => return message(theme, StatusCode::CONFLICT, problem),
+    };
+    let inside: Vec<u64> = match query.name.is_empty() {
+        true => Vec::new(),
+        false => cookbook
+            .search("", &query.name)
+            .iter()
+            .map(|saved| saved.id)
+            .collect(),
+    };
+    page(
+        StatusCode::OK,
+        &collection_page(theme, &cookbook, &query.name, &query.name, &inside),
+    )
+}
+
+fn collection_page(
+    theme: Theme,
+    cookbook: &Cookbook,
+    old: &str,
+    name: &str,
+    inside: &[u64],
+) -> CollectionPage {
+    let recipes = cookbook.search("", "").into_iter();
+    CollectionPage {
+        theme,
+        problem: None,
+        old: old.to_owned(),
+        name: name.to_owned(),
+        recipes: recipes
+            .map(|saved| Choice {
+                id: saved.id,
+                is_in: inside.contains(&saved.id),
+                title: saved.recipe.title,
+            })
+            .collect(),
+    }
+}
+
+async fn save_collection(State(app): State<App>, theme: Theme, RawForm(body): RawForm) -> Response {
+    let cookbook = match app.cookbook {
+        Ok(cookbook) => cookbook,
+        Err(problem) => return message(theme, StatusCode::CONFLICT, problem),
+    };
+    let form = Fields::read(&body);
+    let (old, name, ids) = (form.one("old"), form.one("name"), form.numbers("id"));
+    match cookbook.set_collection(old, name, &ids) {
+        Ok(()) if ids.is_empty() => Redirect::to("/").into_response(),
+        Ok(()) => {
+            // The name may have been tidied up, so ask the cookbook for it.
+            let saved = ids.iter().find_map(|id| cookbook.get(*id));
+            let name = saved.and_then(|recipe| recipe.collections.last().cloned());
+            Redirect::to(&format!("/?c={}", encoded(&name.unwrap_or_default()))).into_response()
+        }
         Err(problem) => page(
             StatusCode::UNPROCESSABLE_ENTITY,
-            &EditPage {
-                theme,
-                id,
+            &CollectionPage {
                 problem: Some(problem),
-                ..form
+                ..collection_page(theme, &cookbook, old, name, &ids)
             },
         ),
+    }
+}
+
+struct GroceryGroup {
+    recipe: Option<String>,
+    items: Vec<Item>,
+}
+
+#[derive(Template)]
+#[template(path = "groceries.html")]
+struct GroceriesPage {
+    theme: Theme,
+    problem: Option<String>,
+    groups: Vec<GroceryGroup>,
+    /// What is still to buy, one item per line.
+    to_buy: String,
+}
+
+async fn groceries(State(app): State<App>, theme: Theme) -> Response {
+    let (problem, items) = match &app.groceries {
+        Ok(groceries) => (None, groceries.items()),
+        Err(problem) => (Some(problem.clone()), Vec::new()),
+    };
+    let to_buy: Vec<&str> = items
+        .iter()
+        .filter(|item| !item.done)
+        .map(|item| item.text.as_str())
+        .collect();
+    let to_buy = to_buy.join("\n");
+    let mut groups: Vec<GroceryGroup> = Vec::new();
+    for item in items {
+        match groups.iter_mut().find(|group| group.recipe == item.recipe) {
+            Some(group) => group.items.push(item),
+            None => groups.push(GroceryGroup {
+                recipe: item.recipe.clone(),
+                items: vec![item],
+            }),
+        }
+    }
+    // Things added by hand come first.
+    groups.sort_by_key(|group| group.recipe.is_some());
+    page(
+        StatusCode::OK,
+        &GroceriesPage {
+            theme,
+            problem,
+            groups,
+            to_buy,
+        },
+    )
+}
+
+/// Adds a recipe's ingredients, or something typed by hand.
+async fn add_groceries(
+    State(app): State<App>,
+    theme: Theme,
+    units: Units,
+    RawForm(body): RawForm,
+) -> Response {
+    let form = Fields::read(&body);
+    let result = async {
+        let groceries = app.groceries.clone()?;
+        let recipe = if let Ok(id) = form.one("recipe").parse() {
+            let cookbook = app.cookbook.clone()?;
+            cookbook
+                .get(id)
+                .ok_or("That recipe is no longer in the cookbook.")?
+        } else if !form.one("url").is_empty() {
+            match app.remembered(form.one("url")) {
+                Some(recipe) => recipe,
+                None => look_up(&app.fetcher, form.one("url")).await?,
+            }
+        } else {
+            return groceries.add(form.one("item"));
+        };
+        let have: Vec<usize> = form.numbers("have");
+        let lists = Portion::new(&recipe, Some(form.one("servings"))).ingredients(&recipe, units);
+        let lines = lists.into_iter().flat_map(|list| list.items).enumerate();
+        let needed = lines.filter(|(index, _)| !have.contains(index));
+        groceries.add_recipe(&recipe.title, needed.map(|(_, line)| line.text).collect())
+    };
+    grocery_answer(theme, result.await)
+}
+
+#[derive(Deserialize)]
+struct Tick {
+    done: u8,
+}
+
+async fn tick(
+    State(app): State<App>,
+    theme: Theme,
+    Path(id): Path<u64>,
+    Form(tick): Form<Tick>,
+) -> Response {
+    let result = app.groceries;
+    grocery_answer(
+        theme,
+        result.and_then(|list| list.set_done(id, tick.done == 1)),
+    )
+}
+
+#[derive(Deserialize)]
+struct Clear {
+    what: String,
+}
+
+async fn clear_groceries(
+    State(app): State<App>,
+    theme: Theme,
+    Form(clear): Form<Clear>,
+) -> Response {
+    let result = app.groceries;
+    grocery_answer(
+        theme,
+        result.and_then(|list| list.clear(clear.what != "all")),
+    )
+}
+
+fn grocery_answer(theme: Theme, result: Result<(), String>) -> Response {
+    match result {
+        Ok(()) => Redirect::to("/groceries").into_response(),
+        Err(problem) => message(theme, StatusCode::UNPROCESSABLE_ENTITY, problem),
     }
 }
 
@@ -730,7 +1160,7 @@ fn page(status: StatusCode, template: &impl Template) -> Response {
             [
                 (
                     header::CONTENT_SECURITY_POLICY,
-                    "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+                    "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
                 ),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
                 // Not "no-referrer": that would hide the Origin checked below.
@@ -791,6 +1221,12 @@ pub fn router(app: App) -> Router {
             "/recipes/{id}/photo",
             post(upload_photo).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
+        .route("/new", get(new_form).post(create))
+        .route("/collection", get(collection_form).post(save_collection))
+        .route("/groceries", get(groceries).post(add_groceries))
+        .route("/groceries/clear", post(clear_groceries))
+        .route("/groceries/{id}", post(tick))
+        .route("/units", post(choose_units))
         .route("/theme", post(choose_theme))
         .route("/recipes/{id}/remove", post(remove))
         .route("/photos/{id}", get(photo))
@@ -807,6 +1243,15 @@ pub fn router(app: App) -> Router {
                 asset(
                     "text/css; charset=utf-8",
                     include_str!("../static/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../static/app.js"),
                 )
             }),
         )
@@ -840,9 +1285,16 @@ mod tests {
             }],
             ..Recipe::default()
         };
-        let html = RecipePage::new(Theme::Auto, &recipe, Place::CanSave, None, None)
-            .render()
-            .unwrap();
+        let html = RecipePage::new(
+            Theme::Auto,
+            Units::AsWritten,
+            &recipe,
+            Place::CanSave,
+            None,
+            None,
+        )
+        .render()
+        .unwrap();
         assert!(
             !html.contains("<script>") && !html.contains("<img") && !html.contains("\"onclick")
         );
@@ -922,6 +1374,29 @@ mod tests {
                 .await
                 .contains("1 cup peas")
         );
+        // Onto the grocery list for four, except the first ingredient.
+        send("/groceries", &address, "recipe=1&servings=4")
+            .await
+            .unwrap();
+        assert!(read("/groceries").await.contains("2 cups peas"));
+        send("/groceries", &address, "recipe=1&servings=4&have=0")
+            .await
+            .unwrap();
+        assert!(!read("/groceries").await.contains("2 cups peas"));
+
+        let new =
+            "title=Toast&servings=&total_time=&ingredients=Bread&steps=&notes=&collections=Easy";
+        let made = send("/new", &address, new).await.unwrap();
+        assert_eq!(made.url().path(), "/recipes/2");
+        let group = send(
+            "/collection",
+            &address,
+            "old=Easy&name=Quick+%26+easy&id=1&id=2",
+        );
+        assert_eq!(group.await.unwrap().url().query(), Some("c=Quick+%26+easy"));
+        assert!(read("/?c=quick+%26+easy").await.contains("Lamb stew"));
+        send("/recipes/2/remove", &address, "").await.unwrap();
+
         let empty = "title=&servings=&total_time=&ingredients=Peas&steps=&notes=Typed";
         let refused = send("/recipes/1/edit", &address, empty).await.unwrap();
         assert_eq!(refused.status(), 422);

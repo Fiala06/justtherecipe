@@ -23,6 +23,7 @@ pub struct Recipe {
     pub ingredients: Vec<Section>,
     pub steps: Vec<Section>,
     pub notes: Option<String>,
+    pub collections: Vec<String>,
     #[serde(skip)]
     pub found_by: &'static str,
 }

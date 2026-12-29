@@ -26,8 +26,11 @@ The app has no login. Keep it on your home network or behind a VPN rather than o
 - **Servings:** change the number above the ingredients and the amounts follow. The saved recipe stays as it was, and amounts inside the instructions are not changed.
 - **Colors:** choose light, dark or automatic at the top of any page. Each device remembers its own choice.
 - **Save:** open a recipe from its link and choose **Save to cookbook**. Its photo is copied too, when the site allows it.
+- **Type in a recipe:** choose **Type in a recipe** on the first page, for recipes that have no link.
+- **Collections:** group recipes, such as "Smoker" or "Weeknight". Choose **New collection**, then tick the recipes in it.
+- **Units:** switch a recipe between US and metric. Oven temperatures change too. Cups become millilitres, since their weight depends on the ingredient. Package sizes stay as written.
 - **Import:** open `/import` and choose a `.json` export. Recipes you already have are skipped, so importing twice is safe.
-- **Back up:** copy the folder mapped to `/data`. The app can also download the recipes, without photos, as a file that can be imported again.
+- **Back up:** copy the folder mapped to `/data`. It holds the recipes, photos and grocery list. The app can also download the recipes, without photos, as a file that can be imported again.
 
 An import file looks like this. Only a title and either ingredients or steps are required:
 
@@ -42,11 +45,16 @@ An import file looks like this. Only a title and either ingredients or steps are
       "total_time": "10 min",
       "ingredients": [{ "name": null, "items": ["Bread", "Garlic butter"] }],
       "steps": [{ "name": null, "items": ["Spread.", "Toast."] }],
-      "notes": "Good with soup."
+      "notes": "Good with soup.",
+      "collections": ["Weeknight"]
     }
   ]
 }
 ```
+
+## Groceries
+
+There is one grocery list, shared by everyone who uses the app. **Add to grocery list** on a recipe adds its ingredients for the servings shown, except the ones you have ticked. Adding the same recipe again replaces its lines. Because the app is only on your home network, use **Copy list** to take the list to the shop in a note or message.
 
 ## Check which sites work
 

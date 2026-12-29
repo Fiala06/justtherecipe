@@ -12,7 +12,9 @@ use url::Url;
 
 use crate::recipe::Recipe;
 
-const CANNOT_WRITE: &str = "The recipe folder can’t be written to, so nothing was changed. Check the folder’s permissions and free space.";
+pub const CANNOT_WRITE: &str = "The recipe folder can’t be written to, so nothing was changed. Check the folder’s permissions and free space.";
+
+const INCOMPLETE: &str = "A recipe needs a title and at least one ingredient or step.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saved {
@@ -131,13 +133,61 @@ impl Cookbook {
         book.recipes.iter().find(same).map(|saved| saved.id)
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The names of all collections, in order, with how many recipes each has.
+    pub fn collections(&self) -> Vec<(String, usize)> {
+        let mut found: Vec<(String, usize)> = Vec::new();
+        for saved in &self.book().recipes {
+            for name in &saved.recipe.collections {
+                match found.iter_mut().find(|(known, _)| same_name(known, name)) {
+                    Some((_, count)) => *count += 1,
+                    None => found.push((name.clone(), 1)),
+                }
+            }
+        }
+        found.sort_by_cached_key(|(name, _)| name.to_lowercase());
+        found
+    }
+
+    /// Makes a collection hold exactly these recipes, renaming it from `old`.
+    pub fn set_collection(&self, old: &str, name: &str, ids: &[u64]) -> Result<(), String> {
+        let name = collection_name(name);
+        if name.is_empty() {
+            return Err("Give the collection a name.".into());
+        }
+        let is_taken = self
+            .collections()
+            .iter()
+            .any(|(known, _)| same_name(known, &name));
+        if is_taken && !same_name(old, &name) {
+            return Err(format!("There is already a collection called {name}."));
+        }
+        self.change(|book| {
+            for saved in &mut book.recipes {
+                let collections = &mut saved.recipe.collections;
+                collections.retain(|known| !same_name(known, old) && !same_name(known, &name));
+                if ids.contains(&saved.id) {
+                    collections.push(name.clone());
+                }
+            }
+        })
+    }
+
     /// Recipes with every searched word in the title or ingredients, by title.
-    pub fn search(&self, words: &str) -> Vec<Saved> {
+    /// With a collection, only the recipes in it.
+    pub fn search(&self, words: &str, collection: &str) -> Vec<Saved> {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
         let mut found: Vec<Saved> = self
             .book()
             .recipes
             .iter()
+            .filter(|saved| {
+                let names = &saved.recipe.collections;
+                collection.is_empty() || names.iter().any(|name| same_name(name, collection))
+            })
             .filter(|saved| {
                 let mut text = saved.recipe.title.to_lowercase();
                 for item in saved.recipe.ingredients.iter().flat_map(|s| &s.items) {
@@ -159,6 +209,12 @@ impl Cookbook {
             Some(id) => id,
             None => add(book, recipe),
         })
+    }
+
+    /// Adds a recipe typed in by hand.
+    pub fn create(&self, recipe: Recipe) -> Result<u64, String> {
+        let recipe = tidy(recipe).ok_or(INCOMPLETE)?;
+        self.change(|book| add(book, recipe))
     }
 
     pub fn import(&self, file: &[u8]) -> Result<Imported, String> {
@@ -187,8 +243,7 @@ impl Cookbook {
 
     /// Replaces a saved recipe. Its link, photo and address stay the same.
     pub fn update(&self, id: u64, recipe: Recipe) -> Result<(), String> {
-        let recipe =
-            tidy(recipe).ok_or("A recipe needs a title and at least one ingredient or step.")?;
+        let recipe = tidy(recipe).ok_or(INCOMPLETE)?;
         self.change(|book| {
             let saved = book.recipes.iter_mut().find(|saved| saved.id == id);
             saved.map(|saved| {
@@ -255,7 +310,7 @@ impl Cookbook {
 }
 
 /// Replaces a file in one go, so a power cut can't leave half of it.
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let unfinished = path.with_extension("tmp");
     let mut file = fs::File::create(&unfinished)?;
     file.write_all(bytes)?;
@@ -308,6 +363,18 @@ fn link_key(link: &str) -> String {
     )
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Commas separate collections on the edit page, so names can't have them.
+fn collection_name(text: &str) -> String {
+    text.replace(',', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Drops empty parts and unsafe links. `None` when no recipe is left.
 fn tidy(mut recipe: Recipe) -> Option<Recipe> {
     let trim = |text: Option<String>| {
@@ -331,6 +398,13 @@ fn tidy(mut recipe: Recipe) -> Option<Recipe> {
         }
         sections.retain(|section| !section.items.is_empty());
     }
+    let mut names: Vec<String> = Vec::new();
+    for name in recipe.collections.iter().map(|name| collection_name(name)) {
+        if !name.is_empty() && !names.iter().any(|known| same_name(known, &name)) {
+            names.push(name);
+        }
+    }
+    recipe.collections = names;
     let has_content = !recipe.ingredients.is_empty() || !recipe.steps.is_empty();
     (has_content && !recipe.title.is_empty()).then_some(recipe)
 }
@@ -425,7 +499,7 @@ pub mod tests {
         assert_eq!(soup.notes.as_deref(), Some("Good cold"));
         assert_eq!(soup.ingredients[0].items, ["2 leeks"]);
         // A link that isn't a web link must not end up on a page.
-        assert_eq!(reopened.search("crackers")[0].recipe.source_url, None);
+        assert_eq!(reopened.search("crackers", "")[0].recipe.source_url, None);
         // The app's own export can be imported again.
         assert_eq!(
             cookbook.import(&reopened.export()).unwrap().already_saved,
@@ -438,9 +512,9 @@ pub mod tests {
         let folder = TempFolder::new("search");
         let cookbook = Cookbook::open(&folder.0, false).unwrap();
         cookbook.import(FILE.as_bytes()).unwrap();
-        assert_eq!(cookbook.search("SOUP leek").len(), 1);
-        assert_eq!(cookbook.search("soup crackers").len(), 0);
-        assert_eq!(cookbook.search("").len(), 2);
+        assert_eq!(cookbook.search("SOUP leek", "").len(), 1);
+        assert_eq!(cookbook.search("soup crackers", "").len(), 0);
+        assert_eq!(cookbook.search("", "").len(), 2);
     }
 
     #[test]
@@ -454,6 +528,28 @@ pub mod tests {
         assert!(!cookbook.has_photo(2) && !cookbook.keep_photo(2, b"\xff\xd8\xff\xe0"));
         cookbook.import(FILE.as_bytes()).unwrap();
         assert!(cookbook.get(2).is_none() && cookbook.get(3).is_some());
+    }
+
+    #[test]
+    fn collections_group_recipes() {
+        let folder = TempFolder::new("collections");
+        let cookbook = Cookbook::open(&folder.0, false).unwrap();
+        cookbook.import(FILE.as_bytes()).unwrap();
+        cookbook
+            .set_collection("", "Weeknight,  easy", &[1, 2])
+            .unwrap();
+        cookbook.set_collection("", "Smoker", &[2]).unwrap();
+        let expected = [("Smoker".to_owned(), 1), ("Weeknight easy".to_owned(), 2)];
+        assert_eq!(cookbook.collections(), expected);
+        assert!(cookbook.set_collection("", "smoker", &[1]).is_err());
+
+        cookbook
+            .set_collection("Weeknight easy", "Weeknight", &[1])
+            .unwrap();
+        assert_eq!(cookbook.search("", "weeknight").len(), 1);
+        assert_eq!(cookbook.search("soup", "Smoker").len(), 0);
+        cookbook.set_collection("Smoker", "Smoker", &[]).unwrap();
+        assert_eq!(cookbook.collections(), [("Weeknight".to_owned(), 1)]);
     }
 
     #[test]
