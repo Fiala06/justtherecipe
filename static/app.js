@@ -62,3 +62,63 @@ document.addEventListener("submit", async (event) => {
   button.disabled = false;
   button.focus();
 });
+
+// The menu closes when something else is clicked, or with Escape.
+const menu = document.querySelector(".menu");
+document.addEventListener("click", (event) => {
+  if (menu && !menu.contains(event.target)) menu.open = false;
+});
+menu?.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  menu.open = false;
+  menu.querySelector("summary").focus();
+});
+
+// Shows matching recipes while typing. Links wait until they are complete.
+const find = document.querySelector(".find");
+if (find) {
+  const box = find.elements.q;
+  const status = document.getElementById("status");
+  let waiting;
+  let request;
+
+  async function search() {
+    request?.abort();
+    request = new AbortController();
+    const query = new URLSearchParams(new FormData(find));
+    if (!box.value.trim()) query.delete("q");
+    const address = query.size ? `/?${query}` : "/";
+    try {
+      const answer = await fetch(address, { signal: request.signal });
+      if (!answer.ok) return;
+      const found = new DOMParser().parseFromString(await answer.text(), "text/html").getElementById("results");
+      const shown = document.getElementById("results");
+      if (!found || !shown) return;
+      shown.replaceWith(found);
+      document.querySelector(".cookbook > [role=alert]")?.remove();
+      history.replaceState(null, "", address);
+      const count = Number(found.dataset.count);
+      status.textContent = count === 1 ? "1 recipe" : `${count} recipes`;
+    } catch {
+      // A newer search took over, or the server is out of reach. Enter still works.
+    }
+  }
+
+  box.addEventListener("input", (event) => {
+    clearTimeout(waiting);
+    const typed = box.value.trim();
+    if (/:\/\/|^\S*\.\S*$/.test(typed)) {
+      request?.abort();
+      if (event.inputType === "insertFromPaste" && /^https?:\/\/\S+$/.test(typed)) find.requestSubmit();
+      return;
+    }
+    waiting = setTimeout(search, 120);
+  });
+  find.addEventListener("submit", () => {
+    clearTimeout(waiting);
+    request?.abort();
+    find.classList.add("busy");
+    if (/:\/\//.test(box.value)) status.textContent = "Getting the recipe";
+  });
+  addEventListener("pageshow", () => find.classList.remove("busy"));
+}

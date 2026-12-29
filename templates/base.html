@@ -11,10 +11,20 @@
 </head>
 <body>
 {% block top %}<header class="top">
-<nav><a href="/">Recipes</a> <a href="/groceries">Groceries</a></nav>
-<form class="theme" action="/theme" method="post" role="group" aria-label="Colors">
+<a class="logo" href="/"{% block logo %}><img src="/icon.svg" alt=""><span>Recipes</span>{% endblock %}</a>
+{% block search %}{% endblock %}
+<nav><a href="/groceries">Groceries</a> <a href="/new">New recipe</a></nav>
+<details class="menu">
+<summary aria-label="More"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></summary>
+<div>
+<p id="colors">Colors</p>
+<form class="theme" action="/theme" method="post" role="group" aria-labelledby="colors">
 {% for choice in Theme::ALL %}<button name="theme" value="{{ choice.id() }}" aria-pressed="{{ theme.is(choice) }}">{{ choice.label() }}</button>{% endfor %}
 </form>
+<a href="/import">Import recipes</a>
+<a href="/cookbook.json">Download a copy of your cookbook</a>
+</div>
+</details>
 </header>{% endblock %}
 {% block body %}{% endblock %}
 </body>

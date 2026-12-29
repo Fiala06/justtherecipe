@@ -22,15 +22,17 @@ The app has no login. Keep it on your home network or behind a VPN rather than o
 
 ## Your cookbook
 
+The box at the top of the first page does two things. Paste a link to open that recipe, or type to search your saved recipes by name or ingredient.
+
 - **Edit:** open a saved recipe and choose **Edit** to change it right where it is shown, photo included. Each ingredient and step has its own box. Press Enter for a new box, Backspace in an empty one to remove it, and Alt with the up or down arrow to move it. You can also drag a box by its dots, or use the small buttons on the box you are in.
 - **Servings:** change the number above the ingredients and the amounts follow. The saved recipe stays as it was, and amounts inside the instructions are not changed.
-- **Colors:** choose light, dark or automatic at the top of any page. Each device remembers its own choice.
+- **Colors:** choose light, dark or automatic in the **⋯** menu at the top of the page. Each device remembers its own choice.
 - **Save:** open a recipe from its link and choose **Save to cookbook**. Its photo is copied too, when the site allows it.
-- **Type in a recipe:** choose **Type in a recipe** on the first page, for recipes that have no link.
+- **Type in a recipe:** choose **New recipe** at the top of the page, for recipes that have no link.
 - **Collections:** group recipes, such as "Smoker" or "Weeknight". Choose **New collection**, then tick the recipes in it.
 - **Units:** switch a recipe between US and metric. Oven temperatures change too. Cups become millilitres, since their weight depends on the ingredient. Package sizes stay as written.
-- **Import:** open `/import` and choose a `.json` export. Recipes you already have are skipped, so importing twice is safe.
-- **Back up:** copy the folder mapped to `/data`. It holds the recipes, photos and grocery list. The app can also download the recipes, without photos, as a file that can be imported again.
+- **Import:** choose **Import recipes** in the **⋯** menu and choose a `.json` export. Recipes you already have are skipped, so importing twice is safe.
+- **Back up:** copy the folder mapped to `/data`. It holds the recipes, photos and grocery list. The **⋯** menu can also download the recipes, without photos, as a file that can be imported again.
 
 An import file looks like this. Only a title and either ingredients or steps are required:
 
