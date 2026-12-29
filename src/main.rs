@@ -1,6 +1,7 @@
 mod cookbook;
 mod fetch;
 mod recipe;
+mod scale;
 mod web;
 
 use std::{env, path::PathBuf, process::ExitCode, sync::Arc};

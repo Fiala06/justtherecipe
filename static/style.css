@@ -1,14 +1,17 @@
+/* Every color in the app. Each line is the light color, then the dark one. */
 :root {
   color-scheme: light dark;
-  --paper: light-dark(#ffffff, #15191a);
-  --ink: light-dark(#1c2422, #e6ebe9);
-  --quiet: light-dark(#5a6663, #9daba7);
-  --line: light-dark(#d5dcda, #343d3b);
-  --green: light-dark(#1f5f4a, #82cfb1);
-  --on-green: light-dark(#ffffff, #10231c);
-  --tint: light-dark(#e6f0ec, #22302b);
-  --alert: light-dark(#fff1e0, #3a2a17);
+  --paper: light-dark(#ffffff, #1c1c1e);
+  --ink: light-dark(#1c2422, #ededee);
+  --quiet: light-dark(#5a6663, #a9a9ad);
+  --line: light-dark(#d5dcda, #3d3d40);
+  --accent: light-dark(#1f5f4a, #f2b661);
+  --on-accent: light-dark(#ffffff, #231803);
+  --tint: light-dark(#e6f0ec, #2a2a2d);
+  --alert: light-dark(#fff1e0, #452f1c);
 }
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -18,24 +21,24 @@ body {
   font: 1.125rem/1.55 system-ui, sans-serif;
   overflow-wrap: break-word;
 }
-a { color: var(--green); }
+a { color: var(--accent); }
 h1 { margin: 0; line-height: 1.15; text-wrap: balance; }
-:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
-.home { max-width: 40rem; margin: 18vh auto 0; }
+.home { max-width: 40rem; margin: 12vh auto 0; }
 .home h1 { font-size: 2.25rem; margin-bottom: 1.5rem; }
 .row { margin: 0; }
 form > label { display: block; margin-bottom: .4rem; }
 .row { display: flex; flex-wrap: wrap; gap: .6rem; }
-input:not([type="checkbox"]), button { font: inherit; padding: .7rem .9rem; border-radius: .5rem; }
+input:not([type="checkbox"]), textarea, button { font: inherit; padding: .7rem .9rem; border-radius: .5rem; }
 .row input { flex: 1 1 16rem; min-width: 0; border: 1px solid var(--quiet); background: var(--paper); color: inherit; }
-button { flex: 0 0 auto; border: 0; background: var(--green); color: var(--on-green); font-weight: 600; cursor: pointer; }
+button { flex: 0 0 auto; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
 .problem { margin-top: 1.25rem; padding: .9rem 1.1rem; border-radius: .5rem; background: var(--alert); }
 .problem p { margin: 0; }
 .problem p + p { margin-top: .4rem; }
 
 .quiet { color: var(--quiet); }
-button.plain { background: none; color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+button.plain { background: none; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .done { margin: 1.25rem 0; padding: .9rem 1.1rem; border-radius: .5rem; background: var(--tint); }
 .done p { margin: 0 0 .4rem; }
 .done p:last-child { margin: 0; }
@@ -51,14 +54,38 @@ button.plain { background: none; color: var(--green); box-shadow: inset 0 0 0 1p
 .cards .quiet { font-size: 1rem; }
 .cards a:hover .name { text-decoration: underline; }
 
-nav, .recipe { max-width: 62rem; margin: 0 auto; }
-nav { margin-bottom: 1.75rem; }
+.recipe, .top { max-width: 62rem; margin: 0 auto; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.75rem; }
+.theme { display: flex; border: 1px solid var(--line); border-radius: .5rem; padding: 2px; }
+.theme button { padding: .45rem .7rem; border-radius: .35rem; background: none; color: var(--quiet); font-size: .95rem; font-weight: 400; }
+.theme button[aria-pressed="true"] { background: var(--tint); color: var(--ink); font-weight: 600; }
 nav a { display: inline-block; padding: .4rem 0; }
 .recipe header { margin-bottom: 2rem; }
 .recipe header { display: flex; flex-wrap: wrap; gap: 1.25rem 2rem; align-items: center; }
 .recipe header > div { flex: 1 1 20rem; min-width: 0; }
 .recipe header img { width: 20rem; max-width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: .5rem; }
 .recipe header form { margin-top: 1.1rem; }
+.scaler { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .8rem; margin-bottom: 1rem; }
+form.scaler > label { margin: 0; }
+.stepper { display: flex; align-items: stretch; border: 1px solid var(--quiet); border-radius: .5rem; overflow: hidden; }
+.stepper { min-height: 2.75rem; }
+.stepper a, .stepper > span { display: grid; place-items: center; width: 2.75rem; font-size: 1.4rem; line-height: 1; text-decoration: none; }
+.stepper > span { color: var(--line); }
+.stepper a:hover { background: var(--tint); }
+.stepper a:focus-visible, .stepper input:focus-visible { outline-offset: -3px; }
+.stepper input { width: 3.6rem; padding: .55rem .2rem; border: 0; border-radius: 0; text-align: center; background: none; color: inherit; appearance: textfield; }
+.stepper input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.scaler button { padding: .55rem .8rem; }
+.scaled { margin: 0 0 .75rem; padding: .7rem .9rem; border-radius: .5rem; background: var(--tint); font-size: 1rem; }
+.ingredients em { color: var(--quiet); font-size: 1rem; }
+
+.edit { max-width: 46rem; margin-top: 1.5rem; }
+.edit label { display: block; margin: 1.25rem 0 .35rem; }
+.edit input, .edit textarea { display: block; width: 100%; border: 1px solid var(--quiet); background: var(--paper); color: inherit; }
+.edit textarea { line-height: 1.5; resize: vertical; field-sizing: content; min-height: 8rem; }
+.edit .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.edit #help { margin: 1.75rem 0 0; }
+.edit button { margin: 1.5rem 0 3rem; }
 .notes { margin-top: 2.25rem; }
 .notes-text { white-space: pre-line; max-width: 40rem; }
 details { margin-top: 3rem; }
@@ -71,13 +98,13 @@ ul, ol { margin: 0; padding: 0; }
 .ingredients ul { list-style: none; }
 .ingredients li { border-bottom: 1px solid var(--line); }
 .ingredients label { display: flex; gap: .7rem; padding: .5rem 0; cursor: pointer; }
-.ingredients input { flex: none; width: 1.15rem; height: 1.15rem; margin: .3rem 0 0; accent-color: var(--green); }
+.ingredients [type="checkbox"] { flex: none; width: 1.15rem; height: 1.15rem; margin: .3rem 0 0; accent-color: var(--accent); }
 .ingredients span { min-width: 0; }
 .ingredients :checked + span { color: var(--quiet); text-decoration: line-through; }
 .steps { margin-top: 2.25rem; }
 .steps ol { padding-left: 1.9rem; }
 .steps li { margin-bottom: 1rem; padding-left: .3rem; max-width: 40rem; }
-.steps li::marker { color: var(--green); font-weight: 700; }
+.steps li::marker { color: var(--accent); font-weight: 700; }
 
 @media (min-width: 52rem) {
   .recipe:not(.narrow) { display: grid; grid-template-columns: 20rem 1fr; column-gap: 3.5rem; align-items: start; }
@@ -85,7 +112,8 @@ ul, ol { margin: 0; padding: 0; }
   .steps { margin-top: 0; }
 }
 @media print {
-  nav, form, details, .ingredients input { display: none; }
+  html[data-theme] { color-scheme: light; }
+  .top, .scaled a, form, details, .ingredients [type="checkbox"] { display: none; }
   body { padding: 0; font-size: 11pt; }
   .steps li { break-inside: avoid; }
 }

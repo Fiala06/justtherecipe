@@ -22,6 +22,9 @@ The app has no login. Keep it on your home network or behind a VPN rather than o
 
 ## Your cookbook
 
+- **Edit:** open a saved recipe and choose **Edit recipe** to change its text or photo.
+- **Servings:** change the number above the ingredients and the amounts follow. The saved recipe stays as it was, and amounts inside the instructions are not changed.
+- **Colors:** choose light, dark or automatic at the top of any page. Each device remembers its own choice.
 - **Save:** open a recipe from its link and choose **Save to cookbook**. Its photo is copied too, when the site allows it.
 - **Import:** open `/import` and choose a `.json` export. Recipes you already have are skipped, so importing twice is safe.
 - **Back up:** copy the folder mapped to `/data`. The app can also download the recipes, without photos, as a file that can be imported again.

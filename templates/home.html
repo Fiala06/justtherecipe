@@ -34,7 +34,7 @@
 {% else %}
 <ul class="cards">
 {% for card in cards %}<li><a href="/recipes/{{ card.id }}">
-{% if card.has_photo %}<img src="/photos/{{ card.id }}" alt="" loading="lazy">{% else %}<span class="no-photo"></span>{% endif %}
+{% if let Some(photo) = card.photo %}<img src="{{ photo }}" alt="" loading="lazy">{% else %}<span class="no-photo"></span>{% endif %}
 <span class="name">{{ card.title }}</span>
 {% if let Some(time) = card.total_time %}<span class="quiet">{{ time }}</span>{% endif %}
 </a></li>

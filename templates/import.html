@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Import recipes{% endblock %}
+{% block nav %}<a href="/">Back to your cookbook</a>{% endblock %}
 {% block body %}
-<nav><a href="/">Back to your cookbook</a></nav>
 <main class="recipe narrow">
 <h1>Import recipes</h1>
 {% if let Some(reason) = saving_off %}

@@ -27,6 +27,46 @@ pub struct Recipe {
     pub found_by: &'static str,
 }
 
+impl Section {
+    /// Lists as plain text for editing: a line per item, `# ` before headings.
+    pub fn to_text(sections: &[Section], gap: &str) -> String {
+        let mut blocks = Vec::new();
+        for (index, section) in sections.iter().enumerate() {
+            let items: Vec<String> = section
+                .items
+                .iter()
+                .map(|item| item.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect();
+            let mut text = items.join(gap);
+            match &section.name {
+                Some(name) => text = format!("# {name}\n{text}"),
+                // A bare # ends the section before it.
+                None if index > 0 => text = format!("#\n{text}"),
+                None => {}
+            }
+            blocks.push(text);
+        }
+        blocks.join("\n\n")
+    }
+
+    pub fn from_text(text: &str) -> Vec<Section> {
+        let mut sections = vec![Section::default()];
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if line == "#" || line.starts_with("# ") {
+                let name = line[1..].trim();
+                sections.push(Section {
+                    name: (!name.is_empty()).then(|| name.to_owned()),
+                    items: Vec::new(),
+                });
+            } else if let Some(section) = sections.last_mut() {
+                section.items.push(line.to_owned());
+            }
+        }
+        sections.retain(|section| !section.items.is_empty());
+        sections
+    }
+}
+
 /// A list with an optional heading, such as "For the sauce".
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -609,6 +649,29 @@ mod tests {
             .iter()
             .flat_map(|s| s.items.iter().map(String::as_str))
             .collect()
+    }
+
+    #[test]
+    fn sections_survive_editing() {
+        let section = |name: Option<&str>, items: &[&str]| Section {
+            name: name.map(str::to_owned),
+            items: items.iter().map(|item| item.to_string()).collect(),
+        };
+        let sections = vec![
+            section(None, &["#10 can beans", "Salt"]),
+            section(Some("Sauce"), &["Tomatoes"]),
+            section(None, &["Basil"]),
+        ];
+        for gap in ["\n", "\n\n"] {
+            assert_eq!(
+                Section::from_text(&Section::to_text(&sections, gap)),
+                sections
+            );
+        }
+        assert_eq!(
+            Section::from_text("Mix.\r\n\r\nBake.\r\n"),
+            [section(None, &["Mix.", "Bake."])]
+        );
     }
 
     #[test]
