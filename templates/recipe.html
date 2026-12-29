@@ -1,15 +1,25 @@
 {% extends "base.html" %}
 {% block title %}{{ recipe.title }}{% endblock %}
 {% block body %}
-<nav><a href="/">New recipe</a></nav>
+<nav><a href="/">{% if let Place::InCookbook(_) = place %}Your cookbook{% else %}New recipe{% endif %}</a></nav>
 <main class="recipe">
 <header>
+{% if let Place::InCookbook(id) = place %}{% if has_photo %}<img src="/photos/{{ id }}" alt="">{% endif %}{% endif %}
+<div>
 <h1>{{ recipe.title }}</h1>
 <p class="facts">
 {% if let Some(servings) = recipe.servings %}<span>{{ servings }}</span>{% endif %}
 {% if let Some(time) = recipe.total_time %}<span>{{ time }}</span>{% endif %}
-<span>From <a href="{{ source }}" rel="noreferrer">{{ site }}</a></span>
+{% if let Some(source) = recipe.source_url %}<span>From <a href="{{ source }}" rel="noreferrer">{{ site }}</a></span>{% endif %}
 </p>
+{% match place %}
+{% when Place::CanSave %}
+<form action="/recipes" method="post"><input type="hidden" name="url" value="{{ recipe.source_url.as_deref().unwrap_or_default() }}"><button>Save to cookbook</button></form>
+{% when Place::AlreadySaved(id) %}
+<p>This is in your cookbook. <a href="/recipes/{{ id }}">Open the saved copy</a></p>
+{% when _ %}
+{% endmatch %}
+</div>
 </header>
 <section class="ingredients">
 <h2>Ingredients</h2>
@@ -34,6 +44,16 @@
 {% else %}
 <p>This page didn’t list instructions separately. Check the original page.</p>
 {% endfor %}
+{% if let Some(notes) = recipe.notes %}
+<h2 class="notes">Notes</h2>
+<p class="notes-text">{{ notes }}</p>
+{% endif %}
+{% if let Place::InCookbook(id) = place %}
+<details>
+<summary>Remove from cookbook</summary>
+<form action="/recipes/{{ id }}/remove" method="post"><p>This can’t be undone.</p><button class="plain">Remove {{ recipe.title }}</button></form>
+</details>
+{% endif %}
 </section>
 </main>
 {% endblock %}

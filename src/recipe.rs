@@ -8,20 +8,28 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use scraper::{ElementRef, Html, Node, Selector};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Default, Clone, PartialEq)]
+/// Also the format of a recipe in the cookbook file and in imported files.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Recipe {
     pub title: String,
+    pub source_url: Option<String>,
+    pub image_url: Option<String>,
     pub servings: Option<String>,
     pub total_time: Option<String>,
     pub ingredients: Vec<Section>,
     pub steps: Vec<Section>,
+    pub notes: Option<String>,
+    #[serde(skip)]
     pub found_by: &'static str,
 }
 
 /// A list with an optional heading, such as "For the sauce".
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Section {
     pub name: Option<String>,
     pub items: Vec<String>,
@@ -54,6 +62,11 @@ pub fn extract(html: &str) -> Option<Recipe> {
     }
     if best.title.is_empty() {
         best.title = page_title(&page).unwrap_or_else(|| "Recipe".into());
+    }
+    if best.image_url.is_none() {
+        best.image_url = page
+            .select(&css("meta[property='og:image']"))
+            .find_map(|meta| meta.attr("content").map(str::to_owned));
     }
     Some(best)
 }
@@ -149,11 +162,23 @@ fn recipe_from_json(data: &Value) -> Recipe {
     };
     Recipe {
         title: first_text(&data["name"]).unwrap_or_default(),
+        image_url: image(&data["image"]),
         servings: servings(&data["recipeYield"]),
         total_time: total_time(data),
         ingredients: one_section(all_lines(ingredients)),
         steps: sections_from_json(&data["recipeInstructions"]),
         found_by: "recipe data (JSON-LD)",
+        ..Recipe::default()
+    }
+}
+
+/// `image` is a link, an object with a link, or a list of either.
+fn image(value: &Value) -> Option<String> {
+    match value {
+        Value::String(link) => Some(link.trim().to_owned()).filter(|link| !link.is_empty()),
+        Value::Array(items) => items.iter().find_map(image),
+        Value::Object(_) => image(&value["url"]).or_else(|| image(&value["contentUrl"])),
+        _ => None,
     }
 }
 
@@ -319,6 +344,7 @@ fn from_microdata(page: &Html) -> Option<Recipe> {
         ingredients: one_section(ingredients),
         steps,
         found_by: "recipe data (microdata)",
+        ..Recipe::default()
     })
     .filter(|recipe| !recipe.ingredients.is_empty() || !recipe.steps.is_empty())
 }
@@ -591,6 +617,7 @@ mod tests {
             r#"{"@context":"https://schema.org","@graph":[
                 {"@type":"WebPage","name":"Blog"},
                 {"@type":["Recipe","NewsArticle"],"name":"Mac &amp; Cheese",
+                 "image":[{"@type":"ImageObject","url":"/mac.jpg"}],
                  "recipeYield":["4","4 servings"],"totalTime":"PT1H5M",
                  "recipeIngredient":["1/2 cup milk","<b>200 g</b> pasta"],
                  "recipeInstructions":[
@@ -599,6 +626,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(recipe.title, "Mac & Cheese");
+        assert_eq!(recipe.image_url.as_deref(), Some("/mac.jpg"));
         assert_eq!(recipe.servings.as_deref(), Some("4 servings"));
         assert_eq!(recipe.total_time.as_deref(), Some("1 hr 5 min"));
         assert_eq!(items(&recipe.ingredients), ["1/2 cup milk", "200 g pasta"]);

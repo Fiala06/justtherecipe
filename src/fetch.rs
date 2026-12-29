@@ -21,6 +21,8 @@ use reqwest::{
 };
 use url::{Host, Url};
 
+const HTML: &str = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5";
+const IMAGE: &str = "image/avif,image/webp,image/jpeg,image/png,image/gif;q=0.9";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 6;
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -181,18 +183,34 @@ impl Fetcher {
 
     /// Returns the page's HTML and the address it was finally served from.
     pub async fn page(&self, url: Url) -> Result<(String, Url), FetchError> {
-        tokio::time::timeout(TIMEOUT, self.follow(url))
+        let work = async {
+            let (response, url) = self.follow(url, HTML).await?;
+            Ok((read_html(response).await?, url))
+        };
+        tokio::time::timeout(TIMEOUT, work)
             .await
             .unwrap_or(Err(FetchError::Timeout))
     }
 
-    async fn follow(&self, mut url: Url) -> Result<(String, Url), FetchError> {
+    /// Returns a picture's bytes. The caller checks what kind it is.
+    pub async fn image(&self, url: Url) -> Result<Vec<u8>, FetchError> {
+        let work = async { read_body(self.follow(url, IMAGE).await?.0).await };
+        tokio::time::timeout(TIMEOUT, work)
+            .await
+            .unwrap_or(Err(FetchError::Timeout))
+    }
+
+    async fn follow(
+        &self,
+        mut url: Url,
+        accept: &'static str,
+    ) -> Result<(reqwest::Response, Url), FetchError> {
         for _ in 0..=MAX_REDIRECTS {
             self.rules.check(&url)?;
             let response = self
                 .client
                 .get(url.clone())
-                .header(ACCEPT, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
+                .header(ACCEPT, accept)
                 .header(ACCEPT_LANGUAGE, "en-US,en;q=0.8")
                 .send()
                 .await
@@ -220,13 +238,13 @@ impl Fetcher {
                 }
                 s => return Err(FetchError::SiteError(s.as_u16())),
             }
-            return Ok((read_html(response).await?, url));
+            return Ok((response, url));
         }
         Err(FetchError::TooManyRedirects)
     }
 }
 
-async fn read_html(mut response: reqwest::Response) -> Result<String, FetchError> {
+async fn read_html(response: reqwest::Response) -> Result<String, FetchError> {
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
@@ -236,6 +254,15 @@ async fn read_html(mut response: reqwest::Response) -> Result<String, FetchError
     if !content_type.contains("html") && !content_type.starts_with("text/plain") {
         return Err(FetchError::NotAWebPage);
     }
+    let body = read_body(response).await?;
+    let head = String::from_utf8_lossy(&body[..body.len().min(2048)]).to_ascii_lowercase();
+    let encoding = charset(&content_type)
+        .or_else(|| charset(&head))
+        .unwrap_or(UTF_8);
+    Ok(encoding.decode(&body).0.into_owned())
+}
+
+async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, FetchError> {
     // Counted after decompression, so a small compressed bomb stops here too.
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(connection_error)? {
@@ -244,11 +271,7 @@ async fn read_html(mut response: reqwest::Response) -> Result<String, FetchError
         }
         body.extend_from_slice(&chunk);
     }
-    let head = String::from_utf8_lossy(&body[..body.len().min(2048)]).to_ascii_lowercase();
-    let encoding = charset(&content_type)
-        .or_else(|| charset(&head))
-        .unwrap_or(UTF_8);
-    Ok(encoding.decode(&body).0.into_owned())
+    Ok(body)
 }
 
 fn charset(text: &str) -> Option<&'static Encoding> {

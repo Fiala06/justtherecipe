@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Import recipes{% endblock %}
+{% block body %}
+<nav><a href="/">Back to your cookbook</a></nav>
+<main class="recipe narrow">
+<h1>Import recipes</h1>
+{% if let Some(reason) = saving_off %}
+<div class="problem"><p>{{ reason }}</p></div>
+{% else %}
+{% if let Some(done) = done %}
+<div class="done" role="status">
+<p>Added {{ done.added }} recipe{% if done.added != 1 %}s{% endif %}.{% if done.already_saved > 0 %} {{ done.already_saved }} {% if done.already_saved == 1 %}was{% else %}were{% endif %} already in your cookbook.{% endif %}{% if done.unusable > 0 %} {{ done.unusable }} had no title or no content and {% if done.unusable == 1 %}was{% else %}were{% endif %} skipped.{% endif %}</p>
+{% if done.added > 0 %}<p>Photos are being copied from the original sites and will appear over the next few minutes.</p>{% endif %}
+<p><a href="/">See your cookbook</a></p>
+</div>
+{% endif %}
+{% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
+<p>Choose a recipe export file (.json). Recipes you already have are left as they are.</p>
+<form action="/import" method="post" enctype="multipart/form-data">
+<label for="file">Export file</label>
+<div class="row">
+<input id="file" name="file" type="file" accept=".json,application/json" required>
+<button>Import</button>
+</div>
+</form>
+{% endif %}
+</main>
+{% endblock %}
