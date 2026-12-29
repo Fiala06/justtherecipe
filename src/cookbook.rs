@@ -411,7 +411,7 @@ fn tidy(mut recipe: Recipe) -> Option<Recipe> {
 
 /// Recognises the picture formats browsers show. SVG is left out because it
 /// can contain scripts.
-fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),

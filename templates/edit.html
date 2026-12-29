@@ -10,11 +10,18 @@
 </header>
 {% endblock %}
 {% block body %}
-<main class="editor">
+<main>
 {% if let Some(problem) = problem %}<div class="problem" role="alert"><p>{{ problem }}</p></div>{% endif %}
-<form id="recipe" class="edit" action="{% if let Some(id) = id %}/recipes/{{ id }}/edit{% else %}/new{% endif %}" method="post">
-<label for="title">Title</label>
-<input id="title" name="title" type="text" required value="{{ title }}">
+<form id="recipe" class="recipe edit" action="{% if let Some(id) = id %}/recipes/{{ id }}/edit{% else %}/new{% endif %}" method="post" enctype="multipart/form-data">
+<header>
+<label class="photo{% if photo.is_none() %} empty{% endif %}">
+<img{% if let Some(photo) = photo %} src="{{ photo }}"{% else %} hidden{% endif %} alt="">
+<span>{% if photo.is_some() %}Change photo{% else %}Add a photo{% endif %}</span>
+<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif">
+</label>
+<div>
+<textarea class="title" name="title" rows="1" required aria-label="Title" placeholder="Recipe name">
+{{ title }}</textarea>
 <div class="amounts">
 <div>
 <label for="servings">Servings</label>
@@ -36,44 +43,27 @@
 {% if has_other_time() %}<p class="quiet hint">Now “{{ total_time }}”. Choose a time to replace it.</p>{% endif %}
 </fieldset>
 </div>
+{% if let Some(source) = source %}<p class="facts"><span>From <a href="{{ source }}" rel="noreferrer">{{ site() }}</a></span></p>{% endif %}
+<label for="collections">Collections</label>
+<input id="collections" name="collections" type="text" placeholder="Smoker, Weeknight" value="{{ collections }}" aria-describedby="collections-help">
+<p class="quiet hint" id="collections-help">Separate them with commas.{% if !known_collections.is_empty() %} You have: {{ known_collections|join(", ") }}.{% endif %}</p>
+</div>
+</header>
 <p class="quiet plain-help">Put each item on its own line. Start a line with # and a space to make it a heading, like “# For the sauce”.</p>
-<div class="columns">
 <section>
 <h2><label for="ingredients">Ingredients</label></h2>
 <textarea id="ingredients" name="ingredients" rows="12" data-boxes="ingredient">
 {{ ingredients }}</textarea>
 </section>
-<section>
+<section class="steps">
 <h2><label for="steps">Instructions</label></h2>
 <textarea id="steps" name="steps" rows="16" data-boxes="step">
 {{ steps }}</textarea>
-</section>
-</div>
-<div class="extras">
-<label for="notes">Notes</label>
-<textarea id="notes" name="notes" rows="4">
+<h2 class="notes"><label for="notes">Notes</label></h2>
+<textarea id="notes" name="notes" rows="3">
 {{ notes }}</textarea>
-<label for="collections">Collections</label>
-<input id="collections" name="collections" type="text" placeholder="Smoker, Weeknight" value="{{ collections }}" aria-describedby="collections-help">
-<p class="quiet hint" id="collections-help">Separate them with commas.{% if !known_collections.is_empty() %} You have: {{ known_collections|join(", ") }}.{% endif %}</p>
-<p class="actions"><button>{% if id.is_some() %}Save changes{% else %}Save recipe{% endif %}</button> <a href="{% if let Some(id) = id %}/recipes/{{ id }}{% else %}/{% endif %}">Cancel</a></p>
-</div>
+</section>
 </form>
-<div class="extras">
-{% if let Some(id) = id %}
-<h2>Photo</h2>
-<p>Adding a photo replaces the current one. Save any changes above first.</p>
-<form action="/recipes/{{ id }}/photo" method="post" enctype="multipart/form-data">
-<label for="file">Photo file</label>
-<div class="row">
-<input id="file" name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" required>
-<button class="plain">Use this photo</button>
-</div>
-</form>
-{% else %}
-<p class="quiet">You can add a photo after saving, from the recipe’s Edit page.</p>
-{% endif %}
-</div>
 </main>
 <script src="/editor.js" defer></script>
 {% endblock %}

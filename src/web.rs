@@ -21,7 +21,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::{
-    cookbook::{Cookbook, Imported},
+    cookbook::{Cookbook, Imported, picture_type},
     fetch::{Fetcher, link_from},
     groceries::{Groceries, Item},
     recipe::{self, Recipe, Section},
@@ -451,16 +451,7 @@ impl<'a> RecipePage<'a> {
         photo: Option<String>,
         wanted: Option<&str>,
     ) -> Self {
-        let source = recipe
-            .source_url
-            .as_deref()
-            .and_then(|s| Url::parse(s).ok());
-        let site = source
-            .as_ref()
-            .and_then(Url::host_str)
-            .unwrap_or_default()
-            .trim_start_matches("www.")
-            .to_owned();
+        let site = site_name(recipe.source_url.as_deref().unwrap_or_default());
 
         let portion = Portion::new(recipe, wanted);
         let is_changed = portion.is_changed();
@@ -518,30 +509,25 @@ impl<'a> RecipePage<'a> {
 }
 
 /// A recipe as text boxes. The same names are used in the form.
-#[derive(Template, Default, Deserialize)]
+#[derive(Template, Default)]
 #[template(path = "edit.html")]
 struct EditPage {
-    #[serde(skip)]
     theme: Theme,
     /// `None` for a new recipe.
-    #[serde(skip)]
     id: Option<u64>,
-    #[serde(skip)]
+    photo: Option<String>,
+    source: Option<String>,
     known_collections: Vec<String>,
-    #[serde(skip)]
     problem: Option<String>,
     title: String,
     servings: String,
     /// The time before editing, kept if the two choices below aren't changed.
     total_time: String,
-    #[serde(default)]
     hours: String,
-    #[serde(default)]
     minutes: String,
     ingredients: String,
     steps: String,
     notes: String,
-    #[serde(default)]
     collections: String,
 }
 
@@ -554,6 +540,8 @@ impl EditPage {
             hours,
             minutes,
             id: Some(id),
+            photo: photo_link(cookbook, id),
+            source: recipe.source_url,
             known_collections: collection_names(cookbook),
             problem: None,
             collections: recipe.collections.join(", "),
@@ -564,6 +552,26 @@ impl EditPage {
             steps: Section::to_text(&recipe.steps, "\n\n"),
             notes: recipe.notes.unwrap_or_default(),
         }
+    }
+
+    fn from_form(fields: &Fields) -> Self {
+        let text = |name| fields.one(name).to_owned();
+        Self {
+            title: text("title"),
+            servings: text("servings"),
+            total_time: text("total_time"),
+            hours: text("hours"),
+            minutes: text("minutes"),
+            ingredients: text("ingredients"),
+            steps: text("steps"),
+            notes: text("notes"),
+            collections: text("collections"),
+            ..Self::default()
+        }
+    }
+
+    fn site(&self) -> String {
+        site_name(self.source.as_deref().unwrap_or_default())
     }
 
     fn has_other_time(&self) -> bool {
@@ -597,7 +605,7 @@ impl EditPage {
             _ => servings.to_owned(),
         };
         Recipe {
-            title: self.title.clone(),
+            title: self.title.split_whitespace().collect::<Vec<_>>().join(" "),
             servings: Some(servings),
             total_time: self.time(),
             ingredients: Section::from_text(&self.ingredients),
@@ -623,6 +631,13 @@ fn choices(usual: impl Iterator<Item = u32>, current: &str) -> Vec<String> {
     numbers.sort_unstable();
     numbers.dedup();
     numbers.iter().map(u32::to_string).collect()
+}
+
+/// "example.com" from a link, or nothing if it isn't one.
+fn site_name(link: &str) -> String {
+    let link = Url::parse(link).ok();
+    let host = link.as_ref().and_then(Url::host_str).unwrap_or_default();
+    host.trim_start_matches("www.").to_owned()
 }
 
 fn collection_names(cookbook: &Cookbook) -> Vec<String> {
@@ -792,42 +807,56 @@ async fn edit(
     State(app): State<App>,
     theme: Theme,
     Path(id): Path<u64>,
-    Form(form): Form<EditPage>,
+    form: Multipart,
 ) -> Response {
+    save_form(&app, theme, Some(id), form).await
+}
+
+async fn create(State(app): State<App>, theme: Theme, form: Multipart) -> Response {
+    save_form(&app, theme, None, form).await
+}
+
+/// Saves and shows the recipe, or shows the form again with what was typed.
+async fn save_form(app: &App, theme: Theme, id: Option<u64>, form: Multipart) -> Response {
+    let (fields, photo) = match read_upload(form).await {
+        Ok(read) => read,
+        Err(problem) => return message(theme, StatusCode::UNPROCESSABLE_ENTITY, problem),
+    };
+    let form = EditPage::from_form(&fields);
     let result = app.cookbook.clone().and_then(|cookbook| {
-        cookbook.update(id, form.recipe())?;
-        Ok(id)
+        // Checked first, so a bad photo doesn't leave the rest half done.
+        if photo.as_deref().is_some_and(|it| picture_type(it).is_none()) {
+            return Err(
+                "That photo couldn’t be used, so nothing was saved yet. Choose a JPEG, PNG, WebP, GIF or AVIF photo."
+                    .to_owned(),
+            );
+        }
+        let id = match id {
+            Some(id) => cookbook.update(id, form.recipe()).map(|()| id)?,
+            None => cookbook.create(form.recipe())?,
+        };
+        Ok((id, photo.is_none_or(|photo| cookbook.keep_photo(id, &photo))))
     });
-    after_edit(&app, theme, Some(id), form, result)
-}
-
-async fn create(State(app): State<App>, theme: Theme, Form(form): Form<EditPage>) -> Response {
-    let result = app
-        .cookbook
-        .clone()
-        .and_then(|cookbook| cookbook.create(form.recipe()));
-    after_edit(&app, theme, None, form, result)
-}
-
-/// Shows the recipe, or the form again with everything that was typed.
-fn after_edit(
-    app: &App,
-    theme: Theme,
-    id: Option<u64>,
-    form: EditPage,
-    result: Result<u64, String>,
-) -> Response {
     let problem = match result {
-        Ok(id) => return Redirect::to(&format!("/recipes/{id}")).into_response(),
+        Ok((id, true)) => return Redirect::to(&format!("/recipes/{id}")).into_response(),
+        Ok((_, false)) => {
+            let problem = "The recipe was saved, but its photo couldn’t be stored.";
+            return message(theme, StatusCode::INTERNAL_SERVER_ERROR, problem.into());
+        }
         Err(problem) => problem,
     };
-    let known_collections = app.cookbook.as_ref().map(|book| collection_names(book));
+    let cookbook = app.cookbook.as_ref().ok();
+    let saved = id.and_then(|id| cookbook?.get(id));
     page(
         StatusCode::UNPROCESSABLE_ENTITY,
         &EditPage {
             theme,
             id,
-            known_collections: known_collections.unwrap_or_default(),
+            photo: id.and_then(|id| photo_link(cookbook?, id)),
+            source: saved.and_then(|recipe| recipe.source_url),
+            known_collections: cookbook
+                .map(|book| collection_names(book))
+                .unwrap_or_default(),
             problem: Some(problem),
             ..form
         },
@@ -1075,41 +1104,26 @@ fn grocery_answer(theme: Theme, result: Result<(), String>) -> Response {
     }
 }
 
-async fn upload_photo(
-    State(app): State<App>,
-    theme: Theme,
-    Path(id): Path<u64>,
-    form: Multipart,
-) -> Response {
-    let result = async {
-        let cookbook = app.cookbook.clone()?;
-        let bytes = uploaded_file(form).await?;
-        match cookbook.keep_photo(id, &bytes) {
-            true => Ok(()),
-            false => {
-                Err("That file couldn’t be used. Choose a JPEG, PNG, WebP, GIF or AVIF photo.")
-            }
+/// The text fields of a form, and its `file` if one was chosen.
+async fn read_upload(mut form: Multipart) -> Result<(Fields, Option<Vec<u8>>), String> {
+    let unreadable = |_| "The file couldn’t be read. It may be larger than 20 MB.".to_owned();
+    let (mut fields, mut file) = (Vec::new(), None);
+    while let Some(field) = form.next_field().await.map_err(unreadable)? {
+        let name = field.name().unwrap_or_default().to_owned();
+        let bytes = field.bytes().await.map_err(unreadable)?;
+        if name != "file" {
+            fields.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+        } else if !bytes.is_empty() {
+            file = Some(bytes.into());
         }
-        .map_err(str::to_owned)
-    };
-    match result.await {
-        Ok(()) => Redirect::to(&format!("/recipes/{id}")).into_response(),
-        Err(problem) => message(theme, StatusCode::UNPROCESSABLE_ENTITY, problem),
     }
+    Ok((Fields(fields), file))
 }
 
 /// The contents of the form's `file` field.
-async fn uploaded_file(mut form: Multipart) -> Result<Vec<u8>, String> {
-    let unreadable = |_| "The file couldn’t be read. It may be larger than 20 MB.".to_owned();
-    while let Some(field) = form.next_field().await.map_err(unreadable)? {
-        if field.name() == Some("file") {
-            let bytes = field.bytes().await.map_err(unreadable)?;
-            if !bytes.is_empty() {
-                return Ok(bytes.into());
-            }
-        }
-    }
-    Err("Choose a file first.".to_owned())
+async fn uploaded_file(form: Multipart) -> Result<Vec<u8>, String> {
+    let (_, file) = read_upload(form).await?;
+    file.ok_or_else(|| "Choose a file first.".to_owned())
 }
 
 async fn remove(State(app): State<App>, theme: Theme, Path(id): Path<u64>) -> Response {
@@ -1206,7 +1220,7 @@ fn page(status: StatusCode, template: &impl Template) -> Response {
             [
                 (
                     header::CONTENT_SECURITY_POLICY,
-                    "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+                    "default-src 'none'; style-src 'self'; img-src 'self' blob:; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
                 ),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
                 // Not "no-referrer": that would hide the Origin checked below.
@@ -1262,12 +1276,18 @@ pub fn router(app: App) -> Router {
         .route("/", get(home))
         .route("/recipes", post(save))
         .route("/recipes/{id}", get(saved_recipe))
-        .route("/recipes/{id}/edit", get(edit_form).post(edit))
         .route(
-            "/recipes/{id}/photo",
-            post(upload_photo).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+            "/recipes/{id}/edit",
+            get(edit_form)
+                .post(edit)
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
-        .route("/new", get(new_form).post(create))
+        .route(
+            "/new",
+            get(new_form)
+                .post(create)
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+        )
         .route("/collection", get(collection_form).post(save_collection))
         .route("/groceries", get(groceries).post(add_groceries))
         .route("/groceries/clear", post(clear_groceries))
@@ -1388,6 +1408,30 @@ mod tests {
                 .body(body)
                 .send()
         };
+        // The edit form is sent in parts, because it can hold a photo.
+        let send_parts = |path: &str, body: &str, photo: Option<&[u8]>| {
+            let mut parts = Vec::new();
+            for (name, value) in url::form_urlencoded::parse(body.as_bytes()) {
+                parts.extend(
+                    format!(
+                        "--XX\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                    )
+                    .bytes(),
+                );
+            }
+            // Browsers send an empty file when none is chosen.
+            parts.extend(
+                b"--XX\r\ncontent-disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\n",
+            );
+            parts.extend(photo.unwrap_or_default());
+            parts.extend(b"\r\n--XX--\r\n");
+            browser
+                .post(format!("{address}{path}"))
+                .header("origin", &address)
+                .header("content-type", "multipart/form-data; boundary=XX")
+                .body(parts)
+                .send()
+        };
         let form = "url=https%3A%2F%2Fexample.com%2Fstew";
         let read = async |path: &str| {
             let response = browser
@@ -1412,7 +1456,7 @@ mod tests {
 
         // Twice as many servings, then an edit, then an edit that can't work.
         let edit = "title=Lamb+stew&servings=2&total_time=5+minutes&hours=1&minutes=30&ingredients=1+cup+peas&steps=%23+Day+1%0D%0ASimmer.&notes=";
-        let edited = send("/recipes/1/edit", &address, edit).await.unwrap();
+        let edited = send_parts("/recipes/1/edit", edit, None).await.unwrap();
         assert_eq!(edited.url().path(), "/recipes/1");
         let html = read("/recipes/1?servings=4").await;
         for expected in [
@@ -1442,8 +1486,20 @@ mod tests {
 
         let new =
             "title=Toast&servings=&total_time=&ingredients=Bread&steps=&notes=&collections=Easy";
-        let made = send("/new", &address, new).await.unwrap();
+        let png = include_bytes!("../static/icon.png");
+        let made = send_parts("/new", new, Some(png)).await.unwrap();
         assert_eq!(made.url().path(), "/recipes/2");
+        assert!(made.text().await.unwrap().contains("/photos/2?v="));
+        // A file that isn't a photo saves nothing, and keeps what was typed.
+        let refused = send_parts(
+            "/recipes/2/edit",
+            "title=Burnt&ingredients=Bread",
+            Some(b"x"),
+        );
+        let refused = refused.await.unwrap();
+        assert_eq!(refused.status(), 422);
+        assert!(refused.text().await.unwrap().contains("Burnt"));
+        assert!(!read("/recipes/2").await.contains("Burnt"));
         let group = send(
             "/collection",
             &address,
@@ -1454,7 +1510,7 @@ mod tests {
         send("/recipes/2/remove", &address, "").await.unwrap();
 
         let empty = "title=&servings=&total_time=&ingredients=Peas&steps=&notes=Typed";
-        let refused = send("/recipes/1/edit", &address, empty).await.unwrap();
+        let refused = send_parts("/recipes/1/edit", empty, None).await.unwrap();
         assert_eq!(refused.status(), 422);
         assert!(refused.text().await.unwrap().contains("Typed"));
 
