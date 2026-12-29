@@ -9,8 +9,9 @@ Merging to `main` builds the container image and publishes it as `ghcr.io/fiala0
 1. Wait for the **Build** run on the repository's Actions tab to finish.
 2. In Unraid, open **Docker** and choose **Add Container**.
 3. Set **Name** to `justtherecipe` and **Repository** to `ghcr.io/fiala06/justtherecipe:latest`. Leave **Network Type** on `Bridge`.
-4. Choose **Add another Path, Port, Variable**, pick **Port**, and set **Container Port** to `8080` and **Host Port** to any free port, such as `8090`.
-5. Choose **Apply**, then open `http://<your server>:8090`.
+4. Choose **Add another Path, Port, Variable**, pick **Port**, and set **Container Port** to `8080` and **Host Port** to any free port, such as `8090`. If the container won't start because the port is already in use, pick another host port.
+5. Optional: turn on **Advanced View** and set **WebUI** to `http://[IP]:[PORT:8080]/`, exactly as written. Unraid fills in the address and host port, and the container's icon then gets a **WebUI** link.
+6. Choose **Apply**, then open `http://<your server>:8090`.
 
 If Unraid says access to the image is denied, the package is still private. On GitHub, open the package from your profile's **Packages** tab, then **Package settings**, and change its visibility to public.
 
